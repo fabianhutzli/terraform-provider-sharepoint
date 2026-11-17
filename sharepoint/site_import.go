@@ -122,6 +122,7 @@ type hubSiteGetDetails struct {
 	SiteUrl              string `json:"SiteUrl"`
 	LogoUrl              string `json:"LogoUrl"`
 	RequiresJoinApproval bool   `json:"RequiresJoinApproval"`
+	SiteDesignId         string `json:"SiteDesignId"`
 }
 
 // siteURLFromImportID validates an import ID, which is the site's full URL,
@@ -282,6 +283,7 @@ func (s *tenantSiteResponse) hubSiteModel(siteURL string, hub *hubSiteGetDetails
 		TimeZoneID:           types.Int64Value(s.TimeZoneId),
 		RequiresJoinApproval: types.BoolValue(hub.RequiresJoinApproval),
 		HubLogoURL:           types.StringValue(hub.LogoUrl),
+		SiteDesignID:         types.StringValue(hubDesignID(hub.SiteDesignId)),
 		SiteID:               types.StringValue(siteID),
 		HubSiteID:            types.StringValue(m365.NormalizeGUID(s.HubSiteId)),
 	}, nil

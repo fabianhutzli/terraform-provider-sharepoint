@@ -318,7 +318,8 @@ func (e *commandError) isMissing() bool {
 // for operations no CLI command covers. body, if not nil, is sent as JSON.
 // Each header becomes a `--<name> <value>` option, which the CLI turns into a
 // request header. SharePoint responses are requested without OData metadata
-// unless headers sets "accept". A failed request is never repeated, because it
+// unless headers sets "accept", and a body is sent as JSON unless headers sets
+// "content-type". A failed request is never repeated, because it
 // may be a write.
 func (r *Runner) Request(ctx context.Context, method, url string, body []byte, headers map[string]string) ([]byte, error) {
 	args := []string{"request", "--url", url, "--method", method}
@@ -326,7 +327,10 @@ func (r *Runner) Request(ctx context.Context, method, url string, body []byte, h
 		args = append(args, "--accept", "application/json;odata=nometadata")
 	}
 	if body != nil {
-		args = append(args, "--body", string(body), "--content-type", "application/json;odata=nometadata")
+		args = append(args, "--body", string(body))
+		if _, ok := headers["content-type"]; !ok {
+			args = append(args, "--content-type", "application/json;odata=nometadata")
+		}
 	}
 	names := make([]string, 0, len(headers))
 	for name := range headers {

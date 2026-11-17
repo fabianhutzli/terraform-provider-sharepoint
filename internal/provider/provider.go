@@ -128,6 +128,9 @@ func (p *SharePointProvider) Resources(_ context.Context) []func() resource.Reso
 		sharepoint.NewSiteGroupEntraMembersResource,
 		sharepoint.NewListRoleInheritanceResource,
 		sharepoint.NewListRoleAssignmentResource,
+		sharepoint.NewSiteRegionalSettingsResource,
+		sharepoint.NewSiteMultilingualResource,
+		sharepoint.NewSiteScriptSafeDomainResource,
 	}
 }
 

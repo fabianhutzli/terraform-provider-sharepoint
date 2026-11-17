@@ -32,6 +32,7 @@ resource "sharepoint_site_group" "hr_editors" {
 ### Optional
 
 - `description` (String) Description of the site group. Can be updated in-place.
+- `owner_group_id` (Number) Numeric ID of the site group that owns this group and so can manage its members, e.g. the site's Owners group from the sharepoint_site_associated_groups data source. Null when a user owns the group. Unset, the current owner is only recorded.
 - `permission_level` (String) Name of the permission level (role definition) the group holds on the site, e.g. Contribute, Read, or a custom level name. Read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it replaces the group's role assignment on the site in place; the group itself is kept. Leave it unset to not manage the group's permissions.
 
 ### Read-Only

@@ -35,6 +35,7 @@ type SiteGroupModel struct {
 	Name            types.String `tfsdk:"name"`
 	Description     types.String `tfsdk:"description"`
 	PermissionLevel types.String `tfsdk:"permission_level"`
+	OwnerGroupID    types.Int64  `tfsdk:"owner_group_id"`
 	GroupID         types.Int64  `tfsdk:"group_id"`
 }
 
@@ -76,6 +77,13 @@ func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				// Unset in config, keep the refreshed value instead of planning it
 				// as unknown on every other change.
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"owner_group_id": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				Description: "Numeric ID of the site group that owns this group and so can manage its members, e.g. the site's Owners group " +
+					"from the sharepoint_site_associated_groups data source. Null when a user owns the group. Unset, the current owner is only recorded.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"group_id": schema.Int64Attribute{
 				Computed:      true,
@@ -154,6 +162,19 @@ func (r *SiteGroupResource) Create(ctx context.Context, req resource.CreateReque
 		}
 	}
 
+	if knownInt(plan.OwnerGroupID) {
+		if err := setSiteGroupOwner(ctx, r.runner, plan.SiteURL.ValueString(), plan.GroupID.ValueInt64(), plan.OwnerGroupID.ValueInt64()); err != nil {
+			resp.Diagnostics.AddError("Failed to set the site group's owner", err.Error())
+			return
+		}
+	}
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, plan.SiteURL.ValueString(), plan.GroupID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+	plan.OwnerGroupID = owner
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -200,6 +221,13 @@ func (r *SiteGroupResource) Read(ctx context.Context, req resource.ReadRequest, 
 	} else {
 		state.PermissionLevel = types.StringValue(level)
 	}
+
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, state.SiteURL.ValueString(), state.GroupID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+	state.OwnerGroupID = owner
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -274,8 +302,18 @@ func (r *SiteGroupResource) Update(ctx context.Context, req resource.UpdateReque
 		}
 	}
 
+	if knownInt(plan.OwnerGroupID) && !plan.OwnerGroupID.Equal(state.OwnerGroupID) {
+		if err := setSiteGroupOwner(ctx, r.runner, siteURL, state.GroupID.ValueInt64(), plan.OwnerGroupID.ValueInt64()); err != nil {
+			resp.Diagnostics.AddError("Failed to set the site group's owner", err.Error())
+			return
+		}
+	}
+
 	plan.ID = state.ID
 	plan.GroupID = state.GroupID
+	if plan.OwnerGroupID.IsUnknown() {
+		plan.OwnerGroupID = state.OwnerGroupID
+	}
 	if plan.Description.IsUnknown() {
 		plan.Description = state.Description
 	}
@@ -342,7 +380,14 @@ func (r *SiteGroupResource) ImportState(ctx context.Context, req resource.Import
 		return
 	}
 
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, siteURL, groupID)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, SiteGroupModel{
+		OwnerGroupID:    owner,
 		ID:              types.StringValue(fmt.Sprintf("%s|%d", siteURL, groupID)),
 		SiteURL:         types.StringValue(siteURL),
 		Name:            types.StringValue(group.Title),
@@ -398,4 +443,37 @@ type siteGroupResponse struct {
 	Id          int    `json:"Id"`
 	Title       string `json:"Title"`
 	Description string `json:"Description"`
+}
+
+// setSiteGroupOwner makes another site group the owner of a group. It uses
+// CSOM: REST's SetUserAsOwner only accepts users and silently ignores a
+// group's ID.
+func setSiteGroupOwner(ctx context.Context, runner *m365.Runner, siteURL string, groupID, ownerGroupID int64) error {
+	_, err := csomProcessQuery(ctx, runner, siteURL,
+		`<SetProperty Id="10" ObjectPathId="6" Name="Owner"><Parameter ObjectPathId="8" /></SetProperty><Method Name="Update" Id="11" ObjectPathId="6" />`,
+		csomWebPaths+`<Property Id="4" ParentId="2" Name="SiteGroups" />`+
+			fmt.Sprintf(`<Method Id="6" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">%d</Parameter></Parameters></Method>`, groupID)+
+			fmt.Sprintf(`<Method Id="8" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">%d</Parameter></Parameters></Method>`, ownerGroupID))
+	return err
+}
+
+// siteGroupOwnerGroupID returns the ID of the site group that owns a group,
+// or null if a user owns it.
+func siteGroupOwnerGroupID(ctx context.Context, runner *m365.Runner, siteURL string, groupID int64) (types.Int64, error) {
+	out, err := runner.Request(ctx, "get",
+		fmt.Sprintf("%s/_api/web/sitegroups/GetById(%d)/Owner?$select=Id,PrincipalType", strings.TrimRight(siteURL, "/"), groupID), nil, nil)
+	if err != nil {
+		return types.Int64Null(), err
+	}
+	var owner struct {
+		Id            int64 `json:"Id"`
+		PrincipalType int   `json:"PrincipalType"`
+	}
+	if err := json.Unmarshal(out, &owner); err != nil {
+		return types.Int64Null(), fmt.Errorf("parsing site group owner: %w\nJSON: %s", err, out)
+	}
+	if owner.PrincipalType != principalTypeSharePointGroup {
+		return types.Int64Null(), nil
+	}
+	return types.Int64Value(owner.Id), nil
 }

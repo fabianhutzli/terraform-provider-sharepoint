@@ -143,6 +143,9 @@ terraform show -json tfplan | jq -e '
 | `sharepoint_site_group_member` | Adds an Entra ID security group as a member of a site group |
 | `sharepoint_site_group_entra_members` | Sets the exact Entra groups in a site group, leaving users alone |
 | `sharepoint_site_admin` | Makes a user or Entra group an additional site collection administrator |
+| `sharepoint_site_regional_settings` | Sets a site's locale and time zone |
+| `sharepoint_site_multilingual` | Sets a site's alternate languages and page translation |
+| `sharepoint_site_script_safe_domain` | Allows embedding content from a domain (HTML Field Security) |
 | `sharepoint_site_script` | Creates a site script (JSON list of provisioning actions) |
 | `sharepoint_site_design` | Creates a site design referencing one or more site scripts |
 | `sharepoint_site_design_apply` | Applies a site design's scripts to a target site |

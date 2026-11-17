@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -44,6 +45,7 @@ type HubSiteModel struct {
 	TimeZoneID           types.Int64  `tfsdk:"time_zone_id"`
 	RequiresJoinApproval types.Bool   `tfsdk:"requires_join_approval"`
 	HubLogoURL           types.String `tfsdk:"hub_logo_url"`
+	SiteDesignID         types.String `tfsdk:"site_design_id"`
 	SiteID               types.String `tfsdk:"site_id"`
 	HubSiteID            types.String `tfsdk:"hub_site_id"`
 }
@@ -96,15 +98,24 @@ func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Description: "SharePoint time zone ID. Only used when the site is created; changing it later has no effect.",
 			},
 			"requires_join_approval": schema.BoolAttribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(false),
-				Description: "When true, sites must be approved before they can join this hub. Recorded in state only: version 11 and later of the m365 CLI can't set it, so it doesn't change the hub.",
+				Optional:      true,
+				Computed:      true,
+				Description:   "When true, sites must be approved before they can join this hub. Unset, the hub's current setting is only recorded.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 			},
 			"hub_logo_url": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
 				Description: "Absolute URL of the logo image shown in the hub navigation bar.",
+			},
+			"site_design_id": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "ID of a site design (sharepoint_site_design) that SharePoint applies to every site joining the hub. " +
+					"An empty string clears it. Unset, the hub's current design is only recorded. Note that it runs the design on " +
+					"each joining site, so don't also apply it with sharepoint_site_design_apply.",
+				Validators:    []validator.String{stringvalidator.Any(stringvalidator.RegexMatches(guidPattern, "must be a GUID"), stringvalidator.OneOf(""))},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"site_id": schema.StringAttribute{
 				Computed:      true,
@@ -213,10 +224,29 @@ func (r *HubSiteResource) Create(ctx context.Context, req resource.CreateRequest
 		hubSiteID = m365.NormalizeGUID(site.HubSiteId)
 	}
 
-	// Apply hub site properties (logo, join-approval).
+	// Apply hub site properties (logo, join approval, site design).
 	if err := r.applyHubSiteSettings(ctx, hubSiteID, &plan); err != nil {
 		resp.Diagnostics.AddError("Failed to configure hub site properties", err.Error())
 		return
+	}
+	hub, err := fetchHubSite(ctx, r.runner, hubSiteID)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read hub site settings", err.Error())
+		return
+	}
+	current := HubSiteModel{
+		RequiresJoinApproval: types.BoolValue(hub.RequiresJoinApproval),
+		SiteDesignID:         types.StringValue(hubDesignID(hub.SiteDesignId)),
+	}
+	if err := r.applyHubProperties(ctx, hubSiteID, &plan, &current); err != nil {
+		resp.Diagnostics.AddError("Failed to configure hub site properties", err.Error())
+		return
+	}
+	if plan.SiteDesignID.IsUnknown() || plan.SiteDesignID.IsNull() {
+		plan.SiteDesignID = current.SiteDesignID
+	}
+	if plan.RequiresJoinApproval.IsUnknown() || plan.RequiresJoinApproval.IsNull() {
+		plan.RequiresJoinApproval = current.RequiresJoinApproval
 	}
 
 	plan.SiteID = types.StringValue(siteID)
@@ -267,6 +297,21 @@ func (r *HubSiteResource) Read(ctx context.Context, req resource.ReadRequest, re
 		state.Title = types.StringValue(webTitle)
 	}
 
+	// The hub registration's own settings, which changes outside Terraform can
+	// also affect.
+	if site.IsHubSite {
+		hub, err := fetchHubSite(ctx, r.runner, state.HubSiteID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to read hub site settings", err.Error())
+			return
+		}
+		state.RequiresJoinApproval = types.BoolValue(hub.RequiresJoinApproval)
+		state.SiteDesignID = types.StringValue(hubDesignID(hub.SiteDesignId))
+		if !state.HubLogoURL.IsNull() {
+			state.HubLogoURL = types.StringValue(hub.LogoUrl)
+		}
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -297,6 +342,10 @@ func (r *HubSiteResource) Update(ctx context.Context, req resource.UpdateRequest
 			resp.Diagnostics.AddError("Failed to update hub site properties", err.Error())
 			return
 		}
+	}
+	if err := r.applyHubProperties(ctx, state.HubSiteID.ValueString(), &plan, &state); err != nil {
+		resp.Diagnostics.AddError("Failed to update hub site properties", err.Error())
+		return
 	}
 
 	plan.ID = state.ID
@@ -378,9 +427,46 @@ func (r *HubSiteResource) ImportState(ctx context.Context, req resource.ImportSt
 
 // ---- helpers ----
 
-// applyHubSiteSettings calls spo hubsite set when there is something to set.
-// CLI v11+ only supports --title, --description, --logoUrl; requiresJoinApproval
-// was removed from the command and is stored in state only.
+// applyHubProperties sets requires_join_approval and site_design_id where the
+// plan differs from current, through tenant CSOM on the SharePoint admin site:
+// spo hubsite set supports neither.
+func (r *HubSiteResource) applyHubProperties(ctx context.Context, hubSiteID string, plan, current *HubSiteModel) error {
+	var actions strings.Builder
+	if !plan.RequiresJoinApproval.IsUnknown() && !plan.RequiresJoinApproval.IsNull() && !plan.RequiresJoinApproval.Equal(current.RequiresJoinApproval) {
+		fmt.Fprintf(&actions, `<SetProperty Id="13" ObjectPathId="10" Name="RequiresJoinApproval"><Parameter Type="Boolean">%t</Parameter></SetProperty>`, plan.RequiresJoinApproval.ValueBool())
+	}
+	if !plan.SiteDesignID.IsUnknown() && !plan.SiteDesignID.IsNull() && !strings.EqualFold(plan.SiteDesignID.ValueString(), current.SiteDesignID.ValueString()) {
+		design := plan.SiteDesignID.ValueString()
+		if design == "" {
+			design = emptyGUID
+		}
+		fmt.Fprintf(&actions, `<SetProperty Id="14" ObjectPathId="10" Name="SiteDesignId"><Parameter Type="Guid">{%s}</Parameter></SetProperty>`, xmlText(design))
+	}
+	if actions.Len() == 0 {
+		return nil
+	}
+	adminURL, err := tenantAdminURL(ctx, r.runner)
+	if err != nil {
+		return err
+	}
+	actions.WriteString(`<Method Name="Update" Id="16" ObjectPathId="10" />`)
+	_, err = csomProcessQuery(ctx, r.runner, adminURL,
+		`<ObjectPath Id="9" ObjectPathId="8" /><ObjectPath Id="11" ObjectPathId="10" />`+actions.String(),
+		`<Constructor Id="8" TypeId="{268004ae-ef6b-4e9b-8425-127220d84719}" />`+
+			fmt.Sprintf(`<Method Id="10" ParentId="8" Name="GetHubSitePropertiesById"><Parameters><Parameter Type="Guid">%s</Parameter></Parameters></Method>`, xmlText(hubSiteID)))
+	return err
+}
+
+// hubDesignID returns a hub's site design ID, or "" for none.
+func hubDesignID(id string) string {
+	id = m365.NormalizeGUID(id)
+	if id == emptyGUID {
+		return ""
+	}
+	return strings.ToLower(id)
+}
+
+// applyHubSiteSettings calls spo hubsite set to set the logo when there is one.
 func (r *HubSiteResource) applyHubSiteSettings(ctx context.Context, hubSiteID string, plan *HubSiteModel) error {
 	if plan.HubLogoURL.IsNull() || plan.HubLogoURL.ValueString() == "" {
 		return nil

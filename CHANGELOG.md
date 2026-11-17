@@ -22,11 +22,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sharepoint_site_admin`: makes a user or Entra group an additional site collection administrator, leaving the other administrators alone.
 - `sharepoint_site_group_entra_members`: sets the exact Entra groups in a site group and removes others, while individual users stay.
 - `sharepoint_list_role_inheritance` and `sharepoint_list_role_assignment`: give a list its own permissions and grant permission levels on it. Destroying an assignment removes only that one permission level.
+- `sharepoint_site_regional_settings`: sets a site's locale and time zone at any time, not only when the site is created.
+- `sharepoint_site_multilingual`: turns the multilingual user interface on or off, sets the exact alternate languages, and turns page translation on or off.
+- `sharepoint_site_script_safe_domain`: allows contributors to embed content from a domain (HTML Field Security). Works on sites that don't allow custom script.
+- `sharepoint_hub_site`: `site_design_id`, the site design SharePoint applies to every site that joins the hub.
+- `sharepoint_site_group`: `owner_group_id`, to make another site group, such as the site's Owners group, the group's owner.
 - `sharepoint_site_script`, `sharepoint_site_design`: `version`, the version number SharePoint stores, which it only changes when it is set.
 - `sharepoint_site_script`, `sharepoint_site_design` and `sharepoint_site_design_apply` can be imported. Importing a design application adopts it without applying the design again.
 
 ### Fixed
 
+- `sharepoint_hub_site`: `requires_join_approval` is now applied to the hub and read back from it. It used to be recorded in state only. Left unset, the hub's current setting is recorded instead of being assumed false.
 - `sharepoint_associated_site`: a site moved to another hub or disconnected outside Terraform now shows up as a change of `hub_site_url`, and the next apply moves it back. `hub_site_id` is updated after a move; it used to keep the old hub's ID.
 - `sharepoint_site_script`: a description left unset in configuration no longer shows as changing whenever another attribute does.
 - `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
