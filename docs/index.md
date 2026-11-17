@@ -13,8 +13,10 @@ The SharePoint provider manages Microsoft SharePoint Online: sites and hub sites
 The provider does not call the SharePoint or Graph REST APIs itself. It runs the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`) for every operation, so the `m365` CLI must be installed and on `PATH` on the machine running Terraform:
 
 ```sh
-npm install -g @pnp/cli-microsoft365
+npm install -g @pnp/cli-microsoft365@12
 ```
+
+The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older. Version 12 keeps its sign-in tokens in the operating system's credential store (the Keychain on macOS, libsecret on Linux). On a Linux runner without libsecret it falls back to `~/.cli-m365-msal-cache.json`.
 
 ## Authentication
 

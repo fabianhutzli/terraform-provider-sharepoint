@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the provider now needs version 12 or later of the m365 CLI (`npm install -g @pnp/cli-microsoft365@12`). It checks the version when it first signs in and stops with an error naming the installed version if it is older. Version 12 changed options and output the provider relies on.
+- `sharepoint_navigation_node`: `is_external` is deprecated and ignored, because version 12 of the CLI removed the option. SharePoint decides from the URL whether a link is external. Remove the attribute from your configuration.
+- `importgen` no longer writes `is_external` for navigation nodes.
+
+### Fixed
+
+- `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
+- `sharepoint_navigation_node`: a URL that SharePoint returns with a trailing slash, such as a link to a list, no longer shows as a change.
+- `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site` and `sharepoint_list` still delete permanently, as before. Version 12 of the CLI would otherwise move a deleted list to the recycle bin, and it no longer accepts the option the provider used to delete a site permanently.
+
 ## [0.2.0] - 2026-11-16
 
 ### Added

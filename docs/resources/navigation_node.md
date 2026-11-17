@@ -25,7 +25,6 @@ resource "sharepoint_navigation_node" "intranet" {
   location           = "TopNavigationBar"
   title              = "Contoso Intranet"
   url                = "https://intranet.contoso.com"
-  is_external        = true
   open_in_new_window = true
 }
 ```
@@ -42,7 +41,7 @@ resource "sharepoint_navigation_node" "intranet" {
 ### Optional
 
 - `audience_ids` (Set of String) Microsoft 365 group IDs used for audience targeting of this node (max 10).
-- `is_external` (Boolean) Whether the node points to an external URL.
+- `is_external` (Boolean, Deprecated) Deprecated and ignored. Version 12 of the m365 CLI removed the option: SharePoint now decides from the URL whether a link is external.
 - `open_in_new_window` (Boolean) Whether the link opens in a new window.
 - `parent_node_id` (String) ID of an existing node to nest this node below. When set, this node is created under that node instead of directly under location.
 - `url` (String) URL the node links to. Leave unset to create a linkless label.

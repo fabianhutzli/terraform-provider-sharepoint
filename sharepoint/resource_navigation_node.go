@@ -95,10 +95,12 @@ func (r *NavigationNodeResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"is_external": schema.BoolAttribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(false),
-				Description: "Whether the node points to an external URL.",
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
+				Description: "Deprecated and ignored. Version 12 of the m365 CLI removed the option: SharePoint now decides " +
+					"from the URL whether a link is external.",
+				DeprecationMessage: "is_external is ignored since the provider moved to m365 CLI v12, which no longer supports it. Remove it from your configuration.",
 			},
 			"audience_ids": schema.SetAttribute{
 				Optional:    true,
@@ -156,9 +158,6 @@ func (r *NavigationNodeResource) Create(ctx context.Context, req resource.Create
 	if !plan.URL.IsNull() && plan.URL.ValueString() != "" {
 		args = append(args, "--url", plan.URL.ValueString())
 	}
-	if plan.IsExternal.ValueBool() {
-		args = append(args, "--isExternal")
-	}
 	if len(audienceIDs) > 0 {
 		args = append(args, "--audienceIds", strings.Join(audienceIDs, ","))
 	}
@@ -199,6 +198,7 @@ func (r *NavigationNodeResource) Read(ctx context.Context, req resource.ReadRequ
 
 	nodeJSON, err := r.runner.Run(ctx, "spo", "navigation", "node", "get",
 		"--webUrl", state.WebURL.ValueString(),
+		"--location", state.Location.ValueString(),
 		"--id", state.ID.ValueString(),
 	)
 	if m365.IsNotFound(err) {
@@ -248,13 +248,13 @@ func (r *NavigationNodeResource) Update(ctx context.Context, req resource.Update
 	args := []string{
 		"spo", "navigation", "node", "set",
 		"--webUrl", state.WebURL.ValueString(),
+		"--location", state.Location.ValueString(),
 		"--id", state.ID.ValueString(),
 		"--title", plan.Title.ValueString(),
-		"--isExternal", strconv.FormatBool(plan.IsExternal.ValueBool()),
 		"--openInNewWindow", strconv.FormatBool(plan.OpenInNewWindow.ValueBool()),
 	}
-	if !plan.URL.IsNull() {
-		args = append(args, "--url", absoluteNodeURL(state.WebURL.ValueString(), plan.URL.ValueString()))
+	if !plan.URL.IsNull() && !plan.URL.IsUnknown() {
+		args = append(args, "--url", plan.URL.ValueString())
 	}
 	if !plan.AudienceIDs.IsNull() {
 		args = append(args, "--audienceIds", strings.Join(audienceIDs, ","))
@@ -299,10 +299,9 @@ func (r *NavigationNodeResource) Delete(ctx context.Context, req resource.Delete
 
 // ---- Import ----
 
-// ImportState imports an existing node by "<web_url>|<id>". Neither location
-// nor parent_node_id is returned for a node, so both come from finding it in
-// the site's navigation trees. open_in_new_window isn't returned at all and
-// keeps its default.
+// ImportState imports an existing node by "<web_url>|<id>". A node's
+// location and parent aren't part of the node itself, so it is looked up in
+// both navigation trees.
 func (r *NavigationNodeResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	webURL, nodeID, err := splitNumericImportID(req.ID, "id")
 	if err != nil {
@@ -314,54 +313,41 @@ func (r *NavigationNodeResource) ImportState(ctx context.Context, req resource.I
 		return
 	}
 
-	nodeJSON, err := r.runner.Run(ctx, "spo", "navigation", "node", "get",
-		"--webUrl", webURL,
-		"--id", strconv.FormatInt(nodeID, 10),
-	)
-	if err != nil {
-		resp.Diagnostics.AddError("Failed to read navigation node", err.Error())
-		return
-	}
-	var node navigationNodeResponse
-	if err := json.Unmarshal(nodeJSON, &node); err != nil {
-		resp.Diagnostics.AddError("Failed to parse navigation node response",
-			fmt.Sprintf("%s\nJSON: %s", err.Error(), string(nodeJSON)))
-		return
-	}
-
+	key := strconv.FormatInt(nodeID, 10)
 	state := NavigationNodeModel{
-		WebURL:          types.StringValue(webURL),
-		ParentNodeID:    types.StringNull(),
-		IsExternal:      types.BoolValue(node.IsExternal),
-		OpenInNewWindow: types.BoolValue(false),
+		WebURL:       types.StringValue(webURL),
+		ParentNodeID: types.StringNull(),
+		IsExternal:   types.BoolValue(false),
 	}
+	var node *navigationNodeResponse
 	for _, location := range []string{"QuickLaunch", "TopNavigationBar"} {
 		treeJSON, err := r.runner.Run(ctx, "spo", "navigation", "node", "list", "--webUrl", webURL, "--location", location)
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to list navigation nodes", err.Error())
 			return
 		}
-		var tree []navigationTreeNode
+		var tree []navigationNodeResponse
 		if err := json.Unmarshal(treeJSON, &tree); err != nil {
 			resp.Diagnostics.AddError("Failed to parse navigation node list",
 				fmt.Sprintf("%s\nJSON: %s", err.Error(), string(treeJSON)))
 			return
 		}
-		if parentID, found := findNavigationParent(tree, nodeID, ""); found {
+		if found, parentKey := findNavigationNode(tree, key, ""); found != nil {
+			node = found
 			state.Location = types.StringValue(location)
-			if parentID != "" {
-				state.ParentNodeID = types.StringValue(parentID)
+			if parentKey != "" {
+				state.ParentNodeID = types.StringValue(parentKey)
 			}
 			break
 		}
 	}
-	if state.Location.IsNull() {
+	if node == nil {
 		resp.Diagnostics.AddError("Cannot import navigation node",
 			fmt.Sprintf("Node %d is not in the site's QuickLaunch or TopNavigationBar, the only navigation trees this resource can manage.", nodeID))
 		return
 	}
 
-	resp.Diagnostics.Append(applyNavigationNodeResponse(ctx, &state, &node)...)
+	resp.Diagnostics.Append(applyNavigationNodeResponse(ctx, &state, node)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -370,48 +356,40 @@ func (r *NavigationNodeResource) ImportState(ctx context.Context, req resource.I
 
 // ---- helpers ----
 
-// navigationTreeNode is the part of a node returned by m365 spo navigation
-// node list needed to walk the tree.
-type navigationTreeNode struct {
-	Id       int64                `json:"Id"`
-	Children []navigationTreeNode `json:"Children"`
-}
-
-// findNavigationParent looks for a node in a navigation tree, returning the
-// ID of its parent, which is empty for a top-level node.
-func findNavigationParent(nodes []navigationTreeNode, id int64, parentID string) (string, bool) {
-	for _, node := range nodes {
-		if node.Id == id {
-			return parentID, true
+// findNavigationNode looks for the node with the given key in a navigation
+// tree, returning it and the key of its parent, which is empty for a
+// top-level node.
+func findNavigationNode(nodes []navigationNodeResponse, key, parentKey string) (*navigationNodeResponse, string) {
+	for i := range nodes {
+		if nodes[i].Key == key {
+			return &nodes[i], parentKey
 		}
-		if found, ok := findNavigationParent(node.Children, id, strconv.FormatInt(node.Id, 10)); ok {
-			return found, true
+		if found, parent := findNavigationNode(nodes[i].Nodes, key, nodes[i].Key); found != nil {
+			return found, parent
 		}
 	}
-	return "", false
+	return nil, ""
 }
 
 // applyNavigationNodeResponse copies a parsed navigationNodeResponse into
-// model. IsExternal is deliberately NOT copied from the response: SharePoint
-// appears to compute it from the resulting URL (e.g. a linkless node with no
-// URL comes back IsExternal=true regardless of what --isExternal requested),
-// so it isn't a faithful echo of the value this resource manages — trusting
-// it here would make sharepoint_navigation_node fail the post-apply
-// consistency check whenever the two disagree.
+// model. is_external isn't touched: SharePoint doesn't report it, and the
+// attribute is deprecated.
 func applyNavigationNodeResponse(ctx context.Context, model *NavigationNodeModel, node *navigationNodeResponse) diag.Diagnostics {
 	var diags diag.Diagnostics
-	model.ID = types.StringValue(strconv.Itoa(node.Id))
+	model.ID = types.StringValue(node.Key)
 	model.Title = types.StringValue(node.Title)
+	// OpenInNewWindow is null for a node that was never set to open in a new
+	// window.
+	model.OpenInNewWindow = types.BoolValue(node.OpenInNewWindow != nil && *node.OpenInNewWindow)
 	// SharePoint stores URLs decoded, so a configured "Open%20requests.aspx"
 	// comes back as "Open requests.aspx". Keep the configured form when the
 	// two only differ in encoding, or the plan would never settle.
-	if model.URL.IsNull() || model.URL.IsUnknown() || !sameURL(model.URL.ValueString(), node.Url) {
-		model.URL = types.StringValue(node.Url)
+	if model.URL.IsNull() || model.URL.IsUnknown() || !sameURL(model.URL.ValueString(), node.SimpleUrl) {
+		model.URL = types.StringValue(node.SimpleUrl)
 	}
 
-	// AudienceIds comes back as a nil (not empty) slice when the node has none,
-	// which SetValueFrom turns into a null Set; normalize to empty so it matches
-	// the audience_ids attribute's empty-set default instead of conflicting with it.
+	// Normalize a missing AudienceIds to an empty set, so it matches the
+	// audience_ids attribute's empty-set default instead of a null set.
 	audienceIDs := node.AudienceIds
 	if audienceIDs == nil {
 		audienceIDs = []string{}
@@ -424,40 +402,30 @@ func applyNavigationNodeResponse(ctx context.Context, model *NavigationNodeModel
 	return diags
 }
 
-// absoluteNodeURL makes a server-relative URL absolute on the site's host.
-// `m365 spo navigation node set`, unlike `add`, rewrites any URL starting with
-// "/" using a SharePoint address configured with `m365 spo set`, and fails
-// without one. SharePoint stores the absolute URL server-relative again, so
-// the node reads back as configured.
-func absoluteNodeURL(webURL, nodeURL string) string {
-	if !strings.HasPrefix(nodeURL, "/") {
-		return nodeURL
-	}
-	site, err := url.Parse(webURL)
-	if err != nil || site.Scheme == "" || site.Host == "" {
-		return nodeURL
-	}
-	return site.Scheme + "://" + site.Host + nodeURL
-}
-
 // sameURL reports whether two URLs are the same once percent-encoding is
-// undone.
+// undone and a trailing slash is ignored. SharePoint's navigation MenuState
+// adds a trailing slash to a link to a folder, such as a list's root.
 func sameURL(a, b string) bool {
 	if a == b {
 		return true
 	}
 	da, errA := url.PathUnescape(a)
 	db, errB := url.PathUnescape(b)
-	return errA == nil && errB == nil && da == db
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.TrimSuffix(da, "/") == strings.TrimSuffix(db, "/")
 }
 
-// navigationNodeResponse matches the JSON returned by m365 spo navigation
-// node add/get/set (get also returns Children, which is ignored here).
+// navigationNodeResponse matches a node returned by m365 spo navigation node
+// add/get/list, which read the site's navigation MenuState since CLI v12. Key
+// is the node's numeric ID as a string.
 type navigationNodeResponse struct {
-	Id          int      `json:"Id"`
-	Title       string   `json:"Title"`
-	Url         string   `json:"Url"`
-	IsExternal  bool     `json:"IsExternal"`
-	IsVisible   bool     `json:"IsVisible"`
-	AudienceIds []string `json:"AudienceIds"`
+	Key             string                   `json:"Key"`
+	Title           string                   `json:"Title"`
+	SimpleUrl       string                   `json:"SimpleUrl"`
+	AudienceIds     []string                 `json:"AudienceIds"`
+	OpenInNewWindow *bool                    `json:"OpenInNewWindow"`
+	IsDeleted       bool                     `json:"IsDeleted"`
+	Nodes           []navigationNodeResponse `json:"Nodes"`
 }

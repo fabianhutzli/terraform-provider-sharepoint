@@ -337,7 +337,7 @@ func (r *AssociatedSiteResource) Delete(ctx context.Context, req resource.Delete
 	}
 
 	if err := r.runner.Exec(ctx, "spo", "site", "remove",
-		"--url", state.URL.ValueString(), "--skipRecycleBin", "--force",
+		"--url", state.URL.ValueString(), "--permanent", "--force",
 	); err != nil && !m365.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to remove site", err.Error())
 	}

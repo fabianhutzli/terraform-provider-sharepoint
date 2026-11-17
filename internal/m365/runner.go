@@ -30,8 +30,9 @@ const (
 // app-only authentication: an Entra ID app with a certificate, an Azure
 // managed identity, or workload identity federation from a CI/CD pipeline.
 //
-// Login is performed once per Runner lifetime via sync.Once; subsequent Run
-// and Exec calls reuse the session stored by the m365 CLI (~/.m365rc.json).
+// Login is performed once per Runner lifetime via sync.Once, after checking
+// that the CLI is at least MinCLIMajorVersion; subsequent Run and Exec calls
+// reuse the session the m365 CLI keeps in the user's home directory.
 // Secrets never appear on the login command line: a base64 certificate and
 // the certificate password are each written to a private temp file that is
 // removed right after login, and passed to the CLI by path (`@<path>` for the
@@ -72,6 +73,10 @@ func (r *Runner) Login(ctx context.Context) error {
 }
 
 func (r *Runner) doLogin(ctx context.Context) error {
+	if err := r.checkVersion(ctx); err != nil {
+		return err
+	}
+
 	// Clear any cached session so permission changes (e.g. newly consented scopes)
 	// are reflected immediately without requiring a manual `m365 logout`.
 	// Errors from logout are intentionally ignored — there may be no session to clear.
@@ -85,6 +90,42 @@ func (r *Runner) doLogin(ctx context.Context) error {
 
 	_, err = r.exec(ctx, args)
 	return err
+}
+
+// MinCLIMajorVersion is the oldest m365 CLI major version the provider works
+// with. Version 12 changed options and output the provider relies on, such as
+// `spo site remove --permanent` and the navigation node commands.
+const MinCLIMajorVersion = 12
+
+// checkVersion fails if the installed m365 CLI is older than
+// MinCLIMajorVersion, so an outdated CLI gives one clear error instead of
+// failing commands.
+func (r *Runner) checkVersion(ctx context.Context) error {
+	out, err := r.exec(ctx, []string{"version", "--output", "json"})
+	if err != nil {
+		return fmt.Errorf("failed to get the m365 CLI version: %w", err)
+	}
+	major, err := parseCLIMajorVersion(out)
+	if err != nil {
+		return err
+	}
+	if major < MinCLIMajorVersion {
+		return fmt.Errorf("the installed m365 CLI is %s, but this provider needs version %d or later. Update it with: npm install -g @pnp/cli-microsoft365@%d",
+			strings.Trim(strings.TrimSpace(string(out)), `"`), MinCLIMajorVersion, MinCLIMajorVersion)
+	}
+	return nil
+}
+
+// parseCLIMajorVersion reads the major version from `m365 version --output
+// json`, which prints a JSON string such as "v12.0.0".
+func parseCLIMajorVersion(out []byte) (int, error) {
+	v := strings.TrimPrefix(strings.Trim(strings.TrimSpace(string(out)), `"`), "v")
+	major, _, _ := strings.Cut(v, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return 0, fmt.Errorf("unexpected m365 CLI version output %q", strings.TrimSpace(string(out)))
+	}
+	return n, nil
 }
 
 // loginArgs builds the `m365 login` arguments for r.AuthType. Secrets are

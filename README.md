@@ -7,8 +7,10 @@ A Terraform provider for managing Microsoft SharePoint Online resources — site
 This provider does not call the SharePoint/Graph REST APIs directly. Instead, it shells out to the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`), a Node.js command-line tool, for every operation. **The `m365` CLI must be installed and on `PATH` on the machine running Terraform** — this provider will fail at apply time if it isn't found.
 
 ```sh
-npm install -g @pnp/cli-microsoft365
+npm install -g @pnp/cli-microsoft365@12
 ```
+
+The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older. Version 12 keeps its sign-in tokens in the operating system's credential store (the Keychain on macOS, libsecret on Linux). On a Linux runner without libsecret it falls back to `~/.cli-m365-msal-cache.json`.
 
 ## Installation
 

@@ -5,7 +5,7 @@ Thanks for considering a contribution to this provider.
 ## Prerequisites
 
 - Go (see `go.mod` for the minimum version)
-- The [`m365` CLI](https://pnp.github.io/cli-microsoft365/) on `PATH` (`npm install -g @pnp/cli-microsoft365`) — needed to run the provider against a real tenant, though it is not required to build or run the unit tests
+- The [`m365` CLI](https://pnp.github.io/cli-microsoft365/) version 12 or later on `PATH` (`npm install -g @pnp/cli-microsoft365@12`) — needed to run the provider against a real tenant, though it is not required to build or run the unit tests
 - [`tfplugindocs`](https://github.com/hashicorp/terraform-plugin-docs) if you're regenerating `docs/` (`make docs` handles this via `go run`, no separate install needed)
 
 ## Building and testing

@@ -335,32 +335,37 @@ func TestListBaseTemplateNamesCoverSchema(t *testing.T) {
 	}
 }
 
-func TestFindNavigationParent(t *testing.T) {
+func TestFindNavigationNode(t *testing.T) {
+	// The shape of m365 spo navigation node list since CLI v12.
 	const tree = `[
-		{"Id":1,"Children":[]},
-		{"Id":2,"Children":[{"Id":3,"Children":[{"Id":4,"Children":[]}]}]}
+		{"Key":"1","Title":"One","Nodes":[]},
+		{"Key":"2","Title":"Two","Nodes":[{"Key":"3","Title":"Three","Nodes":[{"Key":"4","Title":"Four","OpenInNewWindow":true,"Nodes":[]}]}]}
 	]`
-	var nodes []navigationTreeNode
+	var nodes []navigationNodeResponse
 	if err := json.Unmarshal([]byte(tree), &nodes); err != nil {
 		t.Fatal(err)
 	}
 
 	tests := []struct {
 		name       string
-		id         int64
+		key        string
+		wantTitle  string
 		wantParent string
-		wantFound  bool
 	}{
-		{name: "top level", id: 1, wantFound: true},
-		{name: "child", id: 3, wantParent: "2", wantFound: true},
-		{name: "grandchild", id: 4, wantParent: "3", wantFound: true},
-		{name: "absent", id: 9},
+		{name: "top level", key: "1", wantTitle: "One"},
+		{name: "child", key: "3", wantTitle: "Three", wantParent: "2"},
+		{name: "grandchild", key: "4", wantTitle: "Four", wantParent: "3"},
+		{name: "absent", key: "9"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			parent, found := findNavigationParent(nodes, tt.id, "")
-			if parent != tt.wantParent || found != tt.wantFound {
-				t.Errorf("findNavigationParent(%d) = %q, %v, want %q, %v", tt.id, parent, found, tt.wantParent, tt.wantFound)
+			node, parent := findNavigationNode(nodes, tt.key, "")
+			title := ""
+			if node != nil {
+				title = node.Title
+			}
+			if title != tt.wantTitle || parent != tt.wantParent {
+				t.Errorf("findNavigationNode(%q) = %q, %q, want %q, %q", tt.key, title, parent, tt.wantTitle, tt.wantParent)
 			}
 		})
 	}
@@ -616,25 +621,13 @@ func TestSameURL(t *testing.T) {
 		{"/sites/hr/A.aspx", "/sites/hr/B.aspx", false},
 		{"/sites/hr/100%", "/sites/hr/100%", true},
 		{"/sites/hr/100%", "/sites/hr/100", false},
+		{"/sites/hr/Lists/Requests", "/sites/hr/Lists/Requests/", true},
+		{"/sites/hr/Lists/Requests/", "/sites/hr/Lists/Requests", true},
+		{"/sites/hr/Lists", "/sites/hr/Lists/Requests", false},
 	}
 	for _, tt := range tests {
 		if got := sameURL(tt.a, tt.b); got != tt.want {
 			t.Errorf("sameURL(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
-		}
-	}
-}
-
-func TestAbsoluteNodeURL(t *testing.T) {
-	const web = "https://contoso.sharepoint.com/sites/hr"
-	tests := []struct{ in, want string }{
-		{"/sites/hr/Lists/Requests", "https://contoso.sharepoint.com/sites/hr/Lists/Requests"},
-		{"https://intranet.contoso.com", "https://intranet.contoso.com"},
-		{"http://linkless.header/", "http://linkless.header/"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := absoluteNodeURL(web, tt.in); got != tt.want {
-			t.Errorf("absoluteNodeURL(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

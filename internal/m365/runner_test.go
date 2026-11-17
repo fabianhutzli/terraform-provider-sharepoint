@@ -301,7 +301,8 @@ func TestIsNotFound(t *testing.T) {
 }
 
 // fakeCLI puts a stand-in m365 on PATH. Every command logs its arguments,
-// login and logout succeed, and other commands exit with the plain message,
+// version reports v12, login and logout succeed, and other commands exit with
+// the plain message,
 // or print debugOut with --debug. It returns the path of the log.
 func fakeCLI(t *testing.T, debugOut string) string {
 	t.Helper()
@@ -313,7 +314,7 @@ func fakeCLI(t *testing.T, debugOut string) string {
 	}
 	script := fmt.Sprintf(`#!/bin/sh
 echo "$*" >> %q
-case "$1" in login|logout) exit 0 ;; esac
+case "$1" in login|logout) exit 0 ;; version) echo '"v12.0.0"'; exit 0 ;; esac
 case " $* " in *" --debug "*) cat %q >&2; exit 1 ;; esac
 echo "Error: Die Gruppe wurde nicht gefunden." >&2
 exit 1
@@ -325,7 +326,8 @@ exit 1
 	return log
 }
 
-// commandCalls returns the logged commands other than login and logout.
+// commandCalls returns the logged commands other than version, login and
+// logout.
 func commandCalls(t *testing.T, log string) []string {
 	t.Helper()
 	data, err := os.ReadFile(log)
@@ -334,7 +336,7 @@ func commandCalls(t *testing.T, log string) []string {
 	}
 	var calls []string
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if !strings.HasPrefix(line, "login") && !strings.HasPrefix(line, "logout") {
+		if !strings.HasPrefix(line, "login") && !strings.HasPrefix(line, "logout") && !strings.HasPrefix(line, "version") {
 			calls = append(calls, line)
 		}
 	}
@@ -387,5 +389,44 @@ func TestRunNeverRepeatsWriteCommands(t *testing.T) {
 				t.Errorf("calls = %q, want exactly one", calls)
 			}
 		})
+	}
+}
+
+func TestParseCLIMajorVersion(t *testing.T) {
+	tests := []struct {
+		out     string
+		want    int
+		wantErr bool
+	}{
+		{out: `"v12.0.0"`, want: 12},
+		{out: "\"v11.8.0\"\n", want: 11},
+		{out: `"v12.1.0-beta.81e442d"`, want: 12},
+		{out: `v13.0.0`, want: 13},
+		{out: `""`, wantErr: true},
+		{out: `"unknown"`, wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := parseCLIMajorVersion([]byte(tt.out))
+		if (err != nil) != tt.wantErr || got != tt.want {
+			t.Errorf("parseCLIMajorVersion(%q) = %d, %v, want %d, error %v", tt.out, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestLoginRejectsOldCLI(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in version) echo '"v11.8.0"'; exit 0 ;; esac
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(dir, "m365"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	r := &Runner{AuthType: AuthTypeIdentity}
+	err := r.Login(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "v11.8.0") || !strings.Contains(err.Error(), "@12") {
+		t.Errorf("Login() error = %v, want one naming v11.8.0 and the upgrade command", err)
 	}
 }
