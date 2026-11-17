@@ -18,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Data sources `sharepoint_site_associated_groups` (a site's Owners, Members and Visitors groups), `sharepoint_role_definition` (a permission level by name or built-in role type, independent of the site's language) and `sharepoint_hub_site` (a hub's IDs and settings, including the site design it applies).
+- `sharepoint_site_admin`: makes a user or Entra group an additional site collection administrator, leaving the other administrators alone.
+- `sharepoint_site_group_entra_members`: sets the exact Entra groups in a site group and removes others, while individual users stay.
+- `sharepoint_list_role_inheritance` and `sharepoint_list_role_assignment`: give a list its own permissions and grant permission levels on it. Destroying an assignment removes only that one permission level.
+- `sharepoint_site_script`, `sharepoint_site_design`: `version`, the version number SharePoint stores, which it only changes when it is set.
 - `sharepoint_site_script`, `sharepoint_site_design` and `sharepoint_site_design_apply` can be imported. Importing a design application adopts it without applying the design again.
 
 ### Fixed

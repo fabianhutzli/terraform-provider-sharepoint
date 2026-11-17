@@ -46,6 +46,7 @@ resource "sharepoint_site_script" "department" {
 ### Optional
 
 - `description` (String) Description of the site script. Can be updated in-place.
+- `version` (Number) Version number SharePoint stores with the site script. SharePoint never changes it by itself, so it only changes when you set it, for example to tag releases. It is independent of content_hash and of the "version" property inside a site script's JSON.
 
 ### Read-Only
 

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -37,6 +39,7 @@ type SiteScriptModel struct {
 	Description types.String `tfsdk:"description"`
 	Content     types.String `tfsdk:"content"`
 	ContentHash types.String `tfsdk:"content_hash"`
+	Version     types.Int64  `tfsdk:"version"`
 }
 
 // Metadata sets the resource type name.
@@ -67,6 +70,14 @@ func (r *SiteScriptResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"content": schema.StringAttribute{
 				Required:    true,
 				Description: `JSON string describing the site script's actions, per the schema at https://developer.microsoft.com/json-schemas/sp/site-design-script-actions.schema.json. Typically supplied via Terraform's file() function, e.g. content = file("${path.module}/sitescript.json"). Can be updated in-place.`,
+			},
+			"version": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				Description: "Version number SharePoint stores with the site script. SharePoint never changes it by itself, so it only " +
+					"changes when you set it, for example to tag releases. It is independent of content_hash and of the \"version\" " +
+					"property inside a site script's JSON.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"content_hash": schema.StringAttribute{
 				Computed: true,
@@ -152,7 +163,18 @@ func (r *SiteScriptResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
+	// sitescript add has no --version, so a configured version is set afterwards.
+	if knownInt(plan.Version) && plan.Version.ValueInt64() != int64(script.Version) {
+		if err := r.runner.Exec(ctx, "spo", "sitescript", "set", "--id", m365.NormalizeGUID(script.Id),
+			"--version", strconv.FormatInt(plan.Version.ValueInt64(), 10)); err != nil {
+			resp.Diagnostics.AddError("Failed to set site script version", err.Error())
+			return
+		}
+		script.Version = int(plan.Version.ValueInt64())
+	}
+
 	plan.ID = types.StringValue(m365.NormalizeGUID(script.Id))
+	plan.Version = types.Int64Value(int64(script.Version))
 	plan.Title = types.StringValue(script.Title)
 	if plan.Description.IsNull() || plan.Description.IsUnknown() {
 		plan.Description = types.StringValue(script.Description)
@@ -218,6 +240,7 @@ func (r *SiteScriptResource) Read(ctx context.Context, req resource.ReadRequest,
 
 	state.Title = types.StringValue(script.Title)
 	state.Description = types.StringValue(script.Description)
+	state.Version = types.Int64Value(int64(script.Version))
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -254,6 +277,10 @@ func (r *SiteScriptResource) Update(ctx context.Context, req resource.UpdateRequ
 		args = append(args, "--content", plan.Content.ValueString())
 	}
 
+	if knownInt(plan.Version) && !plan.Version.Equal(state.Version) {
+		args = append(args, "--version", strconv.FormatInt(plan.Version.ValueInt64(), 10))
+	}
+
 	if len(args) > 4 {
 		scriptJSON, err := r.runner.Run(ctx, args...)
 		if err != nil {
@@ -268,6 +295,10 @@ func (r *SiteScriptResource) Update(ctx context.Context, req resource.UpdateRequ
 		}
 		plan.Title = types.StringValue(script.Title)
 		plan.Description = types.StringValue(script.Description)
+		plan.Version = types.Int64Value(int64(script.Version))
+	}
+	if !knownInt(plan.Version) {
+		plan.Version = state.Version
 	}
 
 	plan.ID = state.ID
@@ -311,6 +342,7 @@ func (r *SiteScriptResource) ImportState(ctx context.Context, req resource.Impor
 		Description: types.StringValue(script.Description),
 		Content:     types.StringValue(script.Content),
 		ContentHash: types.StringValue(hash),
+		Version:     types.Int64Value(int64(script.Version)),
 	})...)
 }
 

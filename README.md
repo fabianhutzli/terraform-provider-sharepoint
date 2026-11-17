@@ -141,6 +141,8 @@ terraform show -json tfplan | jq -e '
 | `sharepoint_permission_level` | Creates a custom permission level (role definition) |
 | `sharepoint_site_group` | Creates a site group with an assigned permission level |
 | `sharepoint_site_group_member` | Adds an Entra ID security group as a member of a site group |
+| `sharepoint_site_group_entra_members` | Sets the exact Entra groups in a site group, leaving users alone |
+| `sharepoint_site_admin` | Makes a user or Entra group an additional site collection administrator |
 | `sharepoint_site_script` | Creates a site script (JSON list of provisioning actions) |
 | `sharepoint_site_design` | Creates a site design referencing one or more site scripts |
 | `sharepoint_site_design_apply` | Applies a site design's scripts to a target site |
@@ -154,6 +156,14 @@ terraform show -json tfplan | jq -e '
 | `sharepoint_theme_apply` | Applies a theme to a target site |
 | `sharepoint_list` | Creates and manages a SharePoint list |
 | `sharepoint_list_view` | Creates a view on a SharePoint list |
+| `sharepoint_list_role_inheritance` | Gives a list its own permissions |
+| `sharepoint_list_role_assignment` | Grants a permission level on a list to a group or user |
+
+| Data source | Purpose |
+|---|---|
+| `sharepoint_site_associated_groups` | A site's Owners, Members and Visitors groups |
+| `sharepoint_role_definition` | A permission level, by name or built-in role type |
+| `sharepoint_hub_site` | A hub site's IDs and settings, by URL |
 
 Full attribute-level documentation is in [docs/](docs/) and on the [Terraform Registry](https://registry.terraform.io/providers/fabianhutzli/sharepoint/latest/docs).
 

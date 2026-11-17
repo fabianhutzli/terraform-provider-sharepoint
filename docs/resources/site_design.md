@@ -37,6 +37,7 @@ resource "sharepoint_site_design" "department" {
 - `preview_image_alt_text` (String) Alt text for the preview image, for accessibility.
 - `preview_image_url` (String) URL of a preview image shown when choosing this design. Defaults to a generic SharePoint image if unset.
 - `thumbnail_url` (String) URL of a thumbnail image for this design. Defaults to a generic SharePoint image if unset.
+- `version` (Number) Version number SharePoint stores with the site design. SharePoint never changes it by itself, so it only changes when you set it, for example to tag releases. It is independent of content_hash and of the "version" property inside a site script's JSON.
 
 ### Read-Only
 
