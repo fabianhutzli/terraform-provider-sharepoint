@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site`: a `timeouts` block with `create` (default 10 minutes), which bounds waiting for a new site to finish provisioning. `sharepoint_site_design_apply`: `create` and `update` (default 20 minutes). The waits used to be fixed at 3 minutes for provisioning and 2 for joining or registering a hub.
+
+### Fixed
+
+- Terraform runs on the same machine at the same time no longer fail with "CachePersistenceError: Verifing persistence failed". Version 12 of the CLI checks the operating system's credential store when it starts, and two processes doing that at once make one fail. The check comes before the CLI sends any request, so the provider runs the command again.
+- A command stopped by a timeout now says which command it was and that it ran out of time, instead of "signal: killed".
+
+### Security
+
+- The provider signs the m365 CLI in with a session of its own, in a private temporary directory that it removes when Terraform stops it. The CLI keeps the certificate, its password and access tokens in its session files, which used to stay in the user's home directory after Terraform finished. Set `SHAREPOINT_M365_SHARED_SESSION=true` to use the CLI session in the home directory as before.
+
 ## [0.3.0] - 2026-11-30
 
 ### Changed

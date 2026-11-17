@@ -225,7 +225,11 @@ func newRunner(c credentials) (*m365.Runner, diag.Diagnostics) {
 		}
 	}
 
-	runner := &m365.Runner{AuthType: authType, ClientID: c.ClientID}
+	runner := &m365.Runner{
+		AuthType:      authType,
+		ClientID:      c.ClientID,
+		SharedSession: strings.EqualFold(os.Getenv(m365.SharedSessionEnv), "true"),
+	}
 	switch authType {
 	case m365.AuthTypeCertificate:
 		requireAppAndTenant()

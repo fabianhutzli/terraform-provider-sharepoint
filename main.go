@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"log"
+	"time"
 
+	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 )
@@ -21,7 +23,11 @@ func main() {
 		Debug:   debug,
 	}
 
+	// Remove CLI session directories left by provider processes that were
+	// killed, then this process's own once Terraform stops it.
+	m365.SweepStaleSessionDirs(24 * time.Hour)
 	err := providerserver.Serve(context.Background(), provider.New(version), opts)
+	m365.RemoveSessionDirs()
 	if err != nil {
 		log.Fatal(err.Error())
 	}

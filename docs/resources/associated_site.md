@@ -39,12 +39,20 @@ resource "sharepoint_associated_site" "hr" {
 - `lcid` (Number) Locale ID for the site language (1033=en-US, 1031=de-DE, 1036=fr-FR, 1040=it-IT). Changing this replaces the site.
 - `site_design` (String) Site design for CommunicationSite: Blank, Showcase, or Topic. Ignored for TeamSite. Only used when the site is created; changing it later has no effect.
 - `site_type` (String) Type of site to create: CommunicationSite or TeamSite.
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
 - `hub_site_id` (String) GUID of the associated hub site.
 - `id` (String) Site collection GUID (same as site_id).
 - `site_id` (String) SharePoint site collection GUID.
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -30,10 +31,11 @@ func NewSiteDesignApplyResource() resource.Resource {
 }
 
 type SiteDesignApplyModel struct {
-	ID             types.String `tfsdk:"id"`
-	SiteURL        types.String `tfsdk:"site_url"`
-	SiteDesignID   types.String `tfsdk:"site_design_id"`
-	ContentVersion types.String `tfsdk:"content_version"`
+	ID             types.String   `tfsdk:"id"`
+	SiteURL        types.String   `tfsdk:"site_url"`
+	SiteDesignID   types.String   `tfsdk:"site_design_id"`
+	ContentVersion types.String   `tfsdk:"content_version"`
+	Timeouts       timeouts.Value `tfsdk:"timeouts"`
 }
 
 // Metadata sets the resource type name.
@@ -42,7 +44,7 @@ func (r *SiteDesignApplyResource) Metadata(_ context.Context, req resource.Metad
 }
 
 // Schema defines the resource's Terraform schema.
-func (r *SiteDesignApplyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *SiteDesignApplyResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Applies a sharepoint_site_design's site scripts to a target site using the M365 CLI (m365 spo sitedesign apply). This is a one-shot action, " +
 			"similar in spirit to null_resource with triggers: Terraform tracks whether apply has been run, not the resulting state of the target site. " +
@@ -71,6 +73,9 @@ func (r *SiteDesignApplyResource) Schema(_ context.Context, _ resource.SchemaReq
 					"replacing this resource.",
 			},
 		},
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true, Update: true}),
+		},
 	}
 }
 
@@ -98,6 +103,14 @@ func (r *SiteDesignApplyResource) Create(ctx context.Context, req resource.Creat
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	timeout, diags := plan.Timeouts.Create(ctx, defaultDesignApplyTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	if err := runSiteDesignApply(ctx, r.runner, plan.SiteDesignID.ValueString(), plan.SiteURL.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Failed to apply site design", err.Error())
@@ -142,6 +155,14 @@ func (r *SiteDesignApplyResource) Update(ctx context.Context, req resource.Updat
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	timeout, diags := plan.Timeouts.Update(ctx, defaultDesignApplyTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	// An import adopts a design that was already applied, so its first
 	// content_version is only recorded. The design is applied again once
@@ -193,6 +214,7 @@ func (r *SiteDesignApplyResource) ImportState(ctx context.Context, req resource.
 		SiteURL:        types.StringValue(siteURL),
 		SiteDesignID:   types.StringValue(designID),
 		ContentVersion: types.StringNull(),
+		Timeouts:       nullTimeouts("create", "update"),
 	})...)
 	resp.Diagnostics.Append(markImported(ctx, resp.Private)...)
 }

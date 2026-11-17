@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -36,18 +37,19 @@ func NewHubSiteResource() resource.Resource {
 }
 
 type HubSiteModel struct {
-	ID                   types.String `tfsdk:"id"`
-	Title                types.String `tfsdk:"title"`
-	URL                  types.String `tfsdk:"url"`
-	Owner                types.String `tfsdk:"owner"`
-	Lcid                 types.Int64  `tfsdk:"lcid"`
-	SiteDesign           types.String `tfsdk:"site_design"`
-	TimeZoneID           types.Int64  `tfsdk:"time_zone_id"`
-	RequiresJoinApproval types.Bool   `tfsdk:"requires_join_approval"`
-	HubLogoURL           types.String `tfsdk:"hub_logo_url"`
-	SiteDesignID         types.String `tfsdk:"site_design_id"`
-	SiteID               types.String `tfsdk:"site_id"`
-	HubSiteID            types.String `tfsdk:"hub_site_id"`
+	ID                   types.String   `tfsdk:"id"`
+	Title                types.String   `tfsdk:"title"`
+	URL                  types.String   `tfsdk:"url"`
+	Owner                types.String   `tfsdk:"owner"`
+	Lcid                 types.Int64    `tfsdk:"lcid"`
+	SiteDesign           types.String   `tfsdk:"site_design"`
+	TimeZoneID           types.Int64    `tfsdk:"time_zone_id"`
+	RequiresJoinApproval types.Bool     `tfsdk:"requires_join_approval"`
+	HubLogoURL           types.String   `tfsdk:"hub_logo_url"`
+	SiteDesignID         types.String   `tfsdk:"site_design_id"`
+	SiteID               types.String   `tfsdk:"site_id"`
+	HubSiteID            types.String   `tfsdk:"hub_site_id"`
+	Timeouts             timeouts.Value `tfsdk:"timeouts"`
 }
 
 // Metadata sets the resource type name.
@@ -56,7 +58,7 @@ func (r *HubSiteResource) Metadata(_ context.Context, req resource.MetadataReque
 }
 
 // Schema defines the resource's Terraform schema.
-func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *HubSiteResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register). Deleting it deletes the site permanently, without the recycle bin, and changing url or lcid replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
 		Attributes: map[string]schema.Attribute{
@@ -128,6 +130,9 @@ func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 		},
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true}),
+		},
 	}
 }
 
@@ -155,6 +160,14 @@ func (r *HubSiteResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	timeout, diags := plan.Timeouts.Create(ctx, defaultSiteCreateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	siteURL := plan.URL.ValueString()
 

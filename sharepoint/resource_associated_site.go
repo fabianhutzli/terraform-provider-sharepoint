@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -37,16 +38,17 @@ func NewAssociatedSiteResource() resource.Resource {
 }
 
 type AssociatedSiteModel struct {
-	ID         types.String `tfsdk:"id"`
-	Title      types.String `tfsdk:"title"`
-	URL        types.String `tfsdk:"url"`
-	Owner      types.String `tfsdk:"owner"`
-	HubSiteURL types.String `tfsdk:"hub_site_url"`
-	SiteType   types.String `tfsdk:"site_type"`
-	Lcid       types.Int64  `tfsdk:"lcid"`
-	SiteDesign types.String `tfsdk:"site_design"`
-	SiteID     types.String `tfsdk:"site_id"`
-	HubSiteID  types.String `tfsdk:"hub_site_id"`
+	ID         types.String   `tfsdk:"id"`
+	Title      types.String   `tfsdk:"title"`
+	URL        types.String   `tfsdk:"url"`
+	Owner      types.String   `tfsdk:"owner"`
+	HubSiteURL types.String   `tfsdk:"hub_site_url"`
+	SiteType   types.String   `tfsdk:"site_type"`
+	Lcid       types.Int64    `tfsdk:"lcid"`
+	SiteDesign types.String   `tfsdk:"site_design"`
+	SiteID     types.String   `tfsdk:"site_id"`
+	HubSiteID  types.String   `tfsdk:"hub_site_id"`
+	Timeouts   timeouts.Value `tfsdk:"timeouts"`
 }
 
 // Metadata sets the resource type name.
@@ -55,7 +57,7 @@ func (r *AssociatedSiteResource) Metadata(_ context.Context, req resource.Metada
 }
 
 // Schema defines the resource's Terraform schema.
-func (r *AssociatedSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *AssociatedSiteResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect). Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
 		Attributes: map[string]schema.Attribute{
@@ -114,6 +116,9 @@ func (r *AssociatedSiteResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 		},
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true}),
+		},
 	}
 }
 
@@ -158,6 +163,14 @@ func (r *AssociatedSiteResource) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	timeout, diags := plan.Timeouts.Create(ctx, defaultSiteCreateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	siteURL := plan.URL.ValueString()
 

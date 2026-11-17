@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/provider"
 	"github.com/fabianhutzli/terraform-provider-sharepoint/sharepoint"
 )
@@ -34,7 +35,10 @@ func main() {
 		os.Exit(1)
 	}
 	opts := sharepoint.ImportOptions{PreventDestroy: *preventDestroy}
-	if err := sharepoint.GenerateImportConfig(context.Background(), runner, *site, opts, os.Stdout); err != nil {
+	err = sharepoint.GenerateImportConfig(context.Background(), runner, *site, opts, os.Stdout)
+	// os.Exit skips deferred calls, so the CLI session is removed first.
+	m365.RemoveSessionDirs()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "importgen:", err)
 		os.Exit(1)
 	}

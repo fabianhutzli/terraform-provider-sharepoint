@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactSecret(t *testing.T) {
@@ -470,5 +471,54 @@ echo '{}'
 	want = `request --url https://graph.microsoft.com/v1.0/sites/root --method get --accept application/json`
 	if got := read(); got != want {
 		t.Errorf("args = %q\nwant   %q", got, want)
+	}
+}
+
+func TestTimeoutNamesCommand(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in version) echo '"v12.0.0"'; exit 0 ;; login|logout) exit 0 ;; esac
+exec sleep 5
+`
+	if err := os.WriteFile(filepath.Join(dir, "m365"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(RemoveSessionDirs)
+	r := &Runner{AuthType: AuthTypeIdentity}
+	if err := r.Login(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := r.Exec(ctx, "spo", "site", "add", "--url", "https://contoso.sharepoint.com/sites/x")
+	if err == nil || !strings.Contains(err.Error(), "m365 spo site add was stopped") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want one naming the command and wrapping the deadline", err)
+	}
+}
+
+func TestRunRetriesCachePersistenceCollision(t *testing.T) {
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "count")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in version) echo '"v12.0.0"'; exit 0 ;; login|logout) exit 0 ;; esac
+n=$(cat %[1]q 2>/dev/null || echo 0); n=$((n+1)); echo $n > %[1]q
+if [ $n -lt 3 ]; then echo "Error: CachePersistenceError: Verifing persistence failed with the error:" >&2; exit 1; fi
+echo '{"ok":true}'
+`, counter)
+	if err := os.WriteFile(filepath.Join(dir, "m365"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(RemoveSessionDirs)
+
+	r := &Runner{AuthType: AuthTypeIdentity}
+	out, err := r.Run(context.Background(), "spo", "site", "add")
+	if err != nil || string(out) != `{"ok":true}` {
+		t.Fatalf("Run = %s, %v, want success on the third attempt", out, err)
+	}
+	if data, _ := os.ReadFile(counter); strings.TrimSpace(string(data)) != "3" {
+		t.Errorf("ran %s times, want 3", strings.TrimSpace(string(data)))
 	}
 }

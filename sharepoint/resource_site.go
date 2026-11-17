@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
+	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -34,14 +35,15 @@ func NewSiteResource() resource.Resource {
 }
 
 type SiteModel struct {
-	ID         types.String `tfsdk:"id"`
-	Title      types.String `tfsdk:"title"`
-	URL        types.String `tfsdk:"url"`
-	Owner      types.String `tfsdk:"owner"`
-	SiteType   types.String `tfsdk:"site_type"`
-	Lcid       types.Int64  `tfsdk:"lcid"`
-	SiteDesign types.String `tfsdk:"site_design"`
-	SiteID     types.String `tfsdk:"site_id"`
+	ID         types.String   `tfsdk:"id"`
+	Title      types.String   `tfsdk:"title"`
+	URL        types.String   `tfsdk:"url"`
+	Owner      types.String   `tfsdk:"owner"`
+	SiteType   types.String   `tfsdk:"site_type"`
+	Lcid       types.Int64    `tfsdk:"lcid"`
+	SiteDesign types.String   `tfsdk:"site_design"`
+	SiteID     types.String   `tfsdk:"site_id"`
+	Timeouts   timeouts.Value `tfsdk:"timeouts"`
 }
 
 // Metadata sets the resource type name.
@@ -50,7 +52,7 @@ func (r *SiteResource) Metadata(_ context.Context, req resource.MetadataRequest,
 }
 
 // Schema defines the resource's Terraform schema.
-func (r *SiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *SiteResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI " +
 			"(m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead. Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
@@ -101,6 +103,9 @@ func (r *SiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 		},
+		Blocks: map[string]schema.Block{
+			"timeouts": timeouts.Block(ctx, timeouts.Opts{Create: true}),
+		},
 	}
 }
 
@@ -127,6 +132,14 @@ func (r *SiteResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	timeout, diags := plan.Timeouts.Create(ctx, defaultSiteCreateTimeout)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
 	siteURL := plan.URL.ValueString()
 

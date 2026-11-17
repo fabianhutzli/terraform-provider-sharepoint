@@ -33,10 +33,19 @@ resource "sharepoint_site_design_apply" "hr" {
 ### Optional
 
 - `content_version` (String) Opaque string used to detect when the applied site design's content has changed and should be re-applied. Typically set to a referenced sharepoint_site_script's content_hash (or a join of several). Changing this value re-applies the site design without replacing this resource.
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
 - `id` (String) Composite resource ID: <site_url>|<site_design_id>.
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
+- `update` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 

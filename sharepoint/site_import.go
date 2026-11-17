@@ -222,6 +222,7 @@ func (s *tenantSiteResponse) siteModel(siteURL string) (SiteModel, error) {
 	}
 	siteID := m365.NormalizeGUID(s.SiteId)
 	return SiteModel{
+		Timeouts:   nullTimeouts("create"),
 		ID:         types.StringValue(siteID),
 		Title:      types.StringValue(s.Title),
 		URL:        types.StringValue(siteURL),
@@ -253,6 +254,7 @@ func (s *tenantSiteResponse) associatedSiteModel(siteURL, hubSiteURL string) (As
 		return AssociatedSiteModel{}, err
 	}
 	return AssociatedSiteModel{
+		Timeouts:   nullTimeouts("create"),
 		ID:         site.ID,
 		Title:      site.Title,
 		URL:        site.URL,
@@ -274,6 +276,7 @@ func (s *tenantSiteResponse) hubSiteModel(siteURL string, hub *hubSiteGetDetails
 	}
 	siteID := m365.NormalizeGUID(s.SiteId)
 	return HubSiteModel{
+		Timeouts:             nullTimeouts("create"),
 		ID:                   types.StringValue(siteID),
 		Title:                types.StringValue(s.Title),
 		URL:                  types.StringValue(siteURL),

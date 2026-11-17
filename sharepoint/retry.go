@@ -23,11 +23,12 @@ func isTransientProvisioningError(err error) bool {
 }
 
 // retryTransientProvisioning retries fn while it fails with a transient
-// SharePoint provisioning error, up to maxWait. It returns the last error
+// SharePoint provisioning error, until the context's deadline (a resource's
+// create timeout), or for maxWait without one. It returns the last error
 // once maxWait is exceeded or fn returns a non-transient (or nil) error.
 func retryTransientProvisioning(ctx context.Context, maxWait time.Duration, fn func() error) error {
 	const interval = 5 * time.Second
-	deadline := time.Now().Add(maxWait)
+	deadline := waitDeadline(ctx, maxWait)
 	var lastErr error
 	for {
 		lastErr = fn()

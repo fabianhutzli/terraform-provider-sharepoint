@@ -10,7 +10,9 @@ This provider does not call the SharePoint/Graph REST APIs directly. Instead, it
 npm install -g @pnp/cli-microsoft365@12
 ```
 
-The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older. Version 12 keeps its sign-in tokens in the operating system's credential store (the Keychain on macOS, libsecret on Linux). On a Linux runner without libsecret it falls back to `~/.cli-m365-msal-cache.json`.
+The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older.
+
+The provider signs the CLI in with a session of its own, in a private temporary directory that it removes when Terraform stops it. Your own `m365` session, and other Terraform runs on the same machine, aren't affected, and the provider never runs `m365 logout`. The CLI's token cache is the one thing shared between sessions: version 12 keeps it in the operating system's credential store (the Keychain on macOS, DPAPI on Windows, libsecret on Linux), and on a Linux runner without libsecret in the private directory instead. To use your own CLI session in your home directory instead, as versions before 0.3.0 did, set `SHAREPOINT_M365_SHARED_SESSION=true`.
 
 ## Installation
 

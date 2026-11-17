@@ -48,16 +48,14 @@ func resolveHubSiteGUID(ctx context.Context, runner *m365.Runner, hubSiteURL str
 }
 
 // waitForSite polls `spo site get --url <url>` until the site collection is
-// provisioned and queryable. CLI v11's `spo site add` only ever returns the
+// provisioned and queryable, until the context's deadline (the resource's
+// create timeout) or for 3 minutes without one. CLI v11's `spo site add` only ever returns the
 // new site's URL as a bare string (never the full site object), and no
 // longer accepts --wait for CommunicationSite/TeamSite, so callers must poll
 // separately once the add command returns.
 func waitForSite(ctx context.Context, runner *m365.Runner, url string) ([]byte, error) {
-	const (
-		timeout  = 3 * time.Minute
-		interval = 5 * time.Second
-	)
-	deadline := time.Now().Add(timeout)
+	const interval = 5 * time.Second
+	deadline := waitDeadline(ctx, 3*time.Minute)
 	var lastErr error
 	for {
 		siteJSON, err := runner.Run(ctx, "spo", "site", "get", "--url", url)

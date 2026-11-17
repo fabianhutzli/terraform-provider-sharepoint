@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Authentication types supported by Runner, named after the m365 CLI's
@@ -32,7 +33,9 @@ const (
 //
 // Login is performed once per Runner lifetime via sync.Once, after checking
 // that the CLI is at least MinCLIMajorVersion; subsequent Run and Exec calls
-// reuse the session the m365 CLI keeps in the user's home directory.
+// reuse that session. Unless SharedSession is set, the session lives in a
+// private home directory of this Runner's own (see session.go), so it can't
+// be disturbed by, or disturb, other CLI sessions on the machine.
 // Secrets never appear on the login command line: a base64 certificate and
 // the certificate password are each written to a private temp file that is
 // removed right after login, and passed to the CLI by path (`@<path>` for the
@@ -43,7 +46,7 @@ const (
 // a single `terraform apply`, and Terraform invokes multiple resources'
 // CRUD methods concurrently (parallelism defaults to 10). The m365 CLI is
 // not safe for that: each invocation is a fresh process that reads/writes
-// the shared ~/.m365rc.json session file on disk, and two of those racing
+// its session file on disk, and two of those racing
 // can transiently clobber each other, surfacing as a spurious "Log in to
 // Microsoft 365 first" error from a command that runs moments after a
 // successful login. execMu serializes every actual `m365` subprocess this
@@ -60,6 +63,13 @@ type Runner struct {
 	CertPath   string
 	CertBase64 string
 	CertPass   string
+	// SharedSession uses the CLI session in the user's real home directory
+	// instead of a private one, and logs out of it before logging in.
+	SharedSession bool
+
+	sessionOnce sync.Once
+	sessionDir  string
+	sessionErr  error
 
 	loginOnce sync.Once
 	loginErr  error
@@ -77,10 +87,13 @@ func (r *Runner) doLogin(ctx context.Context) error {
 		return err
 	}
 
-	// Clear any cached session so permission changes (e.g. newly consented scopes)
-	// are reflected immediately without requiring a manual `m365 logout`.
-	// Errors from logout are intentionally ignored — there may be no session to clear.
-	_, _ = r.exec(ctx, []string{"logout"})
+	// A shared session may hold someone else's sign-in, or one from before
+	// permissions changed, so it is cleared first. Errors are ignored: there
+	// may be no session to clear. A private session starts out empty, and
+	// logout would also empty the machine-wide token cache (see session.go).
+	if r.SharedSession {
+		_, _ = r.exec(ctx, []string{"logout"})
+	}
 
 	args, cleanup, err := r.loginArgs()
 	defer cleanup()
@@ -255,6 +268,19 @@ func (r *Runner) withRequestDetails(ctx context.Context, args []string, err erro
 	return &commandError{message: err.Error(), verb: verb, status: status, code: code}
 }
 
+// commandName returns the command words of an m365 command, e.g. "spo site
+// add", without its options.
+func commandName(args []string) string {
+	var words []string
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			break
+		}
+		words = append(words, arg)
+	}
+	return strings.Join(words, " ")
+}
+
 // commandVerb returns the last word of an m365 command, e.g. "get" for
 // "spo list view get --webUrl ...".
 func commandVerb(args []string) string {
@@ -358,6 +384,11 @@ func (r *Runner) Exec(ctx context.Context, args ...string) error {
 
 func (r *Runner) exec(ctx context.Context, args []string) ([]byte, error) {
 	stdout, stderr, err := r.run(ctx, args)
+	if err != nil && ctx.Err() != nil {
+		// The context ended, usually because a resource's timeout ran out,
+		// and the CLI was killed mid-command.
+		return nil, fmt.Errorf("m365 %s was stopped before it finished: %w", commandName(args), ctx.Err())
+	}
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
 		if msg == "" {
@@ -373,12 +404,52 @@ func (r *Runner) exec(ctx context.Context, args []string) ([]byte, error) {
 }
 
 // run launches one m365 process and returns its raw output.
+//
+// CLI v12 checks the operating system's credential store when it starts by
+// writing and reading back a test entry, and two m365 processes doing that at
+// the same moment, from different provider processes, make one of them fail
+// with "CachePersistenceError: Verifing persistence failed". That happens
+// before the CLI sends any request, so the command is safe to run again,
+// even a write.
 func (r *Runner) run(ctx context.Context, args []string) (stdout, stderr []byte, err error) {
 	// Only one m365 CLI process at a time — see the Runner doc comment.
 	r.execMu.Lock()
 	defer r.execMu.Unlock()
 
+	const attempts = 6
+	for attempt := 1; ; attempt++ {
+		stdout, stderr, err = r.runOnce(ctx, args)
+		if err == nil || attempt == attempts || !isCachePersistenceCollision(stdout, stderr) {
+			return stdout, stderr, err
+		}
+		select {
+		case <-ctx.Done():
+			return stdout, stderr, err
+		case <-time.After(time.Duration(attempt) * 300 * time.Millisecond):
+		}
+	}
+}
+
+// isCachePersistenceCollision reports whether a failed CLI run failed in its
+// credential store check (see run). The misspelling is the CLI's.
+func isCachePersistenceCollision(stdout, stderr []byte) bool {
+	for _, out := range [][]byte{stderr, stdout} {
+		if bytes.Contains(out, []byte("CachePersistenceError")) && bytes.Contains(out, []byte("persistence failed")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) runOnce(ctx context.Context, args []string) (stdout, stderr []byte, err error) {
 	cmd := exec.CommandContext(ctx, "m365", args...)
+	if !r.SharedSession {
+		r.sessionOnce.Do(func() { r.sessionDir, r.sessionErr = newSessionDir() })
+		if r.sessionErr != nil {
+			return nil, nil, fmt.Errorf("creating a private m365 CLI session directory: %w", r.sessionErr)
+		}
+		cmd.Env = sessionEnv(os.Environ(), r.sessionDir)
+	}
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf

@@ -41,12 +41,20 @@ resource "sharepoint_hub_site" "corporate" {
 - `site_design` (String) Communication site design template: Blank, Showcase, or Topic. Only used when the site is created; changing it later has no effect.
 - `site_design_id` (String) ID of a site design (sharepoint_site_design) that SharePoint applies to every site joining the hub. An empty string clears it. Unset, the hub's current design is only recorded. Note that it runs the design on each joining site, so don't also apply it with sharepoint_site_design_apply.
 - `time_zone_id` (Number) SharePoint time zone ID. Only used when the site is created; changing it later has no effect.
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only
 
 - `hub_site_id` (String) GUID assigned to this site by the hub registration.
 - `id` (String) Site collection GUID (same as site_id).
 - `site_id` (String) SharePoint site collection GUID.
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String) A string that can be [parsed as a duration](https://pkg.go.dev/time#ParseDuration) consisting of numbers and unit suffixes, such as "30s" or "2h45m". Valid time units are "s" (seconds), "m" (minutes), "h" (hours).
 
 ## Import
 
