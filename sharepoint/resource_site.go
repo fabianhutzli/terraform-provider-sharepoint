@@ -53,7 +53,7 @@ func (r *SiteResource) Metadata(_ context.Context, req resource.MetadataRequest,
 func (r *SiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI " +
-			"(m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead.",
+			"(m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead. Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,

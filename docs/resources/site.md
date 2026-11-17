@@ -3,12 +3,12 @@
 page_title: "sharepoint_site Resource - sharepoint"
 subcategory: ""
 description: |-
-  Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI (m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead.
+  Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI (m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead. Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 ---
 
 # sharepoint_site (Resource)
 
-Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI (m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead.
+Creates a plain SharePoint Online site (Communication or Team), with no hub association, using the M365 CLI (m365 spo site add). For a site that should also be associated with a hub, use sharepoint_associated_site instead. Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 
 ## Example Usage
 

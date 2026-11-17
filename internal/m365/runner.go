@@ -314,6 +314,34 @@ func (e *commandError) isMissing() bool {
 		(e.status == 400 && e.verb == "get" && strings.HasPrefix(e.code, argumentExceptionCode))
 }
 
+// Request sends a raw REST request to SharePoint or Graph with `m365 request`,
+// for operations no CLI command covers. body, if not nil, is sent as JSON.
+// Each header becomes a `--<name> <value>` option, which the CLI turns into a
+// request header. SharePoint responses are requested without OData metadata
+// unless headers sets "accept". A failed request is never repeated, because it
+// may be a write.
+func (r *Runner) Request(ctx context.Context, method, url string, body []byte, headers map[string]string) ([]byte, error) {
+	args := []string{"request", "--url", url, "--method", method}
+	if _, ok := headers["accept"]; !ok {
+		args = append(args, "--accept", "application/json;odata=nometadata")
+	}
+	if body != nil {
+		args = append(args, "--body", string(body), "--content-type", "application/json;odata=nometadata")
+	}
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		args = append(args, "--"+name, headers[name])
+	}
+	if err := r.Login(ctx); err != nil {
+		return nil, err
+	}
+	return r.exec(ctx, args)
+}
+
 // Exec logs in (once) then executes an m365 command that produces no meaningful
 // JSON output (register, remove, connect, disconnect, etc.).
 func (r *Runner) Exec(ctx context.Context, args ...string) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -19,6 +20,7 @@ import (
 )
 
 var _ resource.Resource = &SiteDesignResource{}
+var _ resource.ResourceWithImportState = &SiteDesignResource{}
 
 // SiteDesignResource manages a SharePoint site design (site template) that
 // references one or more sharepoint_site_script resources.
@@ -244,6 +246,18 @@ func (r *SiteDesignResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ---- Import ----
+
+// ImportState imports a site design by its ID. Read records every attribute.
+func (r *SiteDesignResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	id := strings.Trim(strings.TrimSpace(req.ID), "{}")
+	if !guidPattern.MatchString(id) {
+		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("expected the site design's ID, a GUID, got %q", req.ID))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 // ---- Delete ----

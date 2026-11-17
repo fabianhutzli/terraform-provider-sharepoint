@@ -3,12 +3,12 @@
 page_title: "sharepoint_associated_site Resource - sharepoint"
 subcategory: ""
 description: |-
-  Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect).
+  Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect). Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 ---
 
 # sharepoint_associated_site (Resource)
 
-Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect).
+Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect). Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 
 ## Example Usage
 
@@ -29,7 +29,7 @@ resource "sharepoint_associated_site" "hr" {
 
 ### Required
 
-- `hub_site_url` (String) Full URL of the hub site to associate with. Changing this moves the site to a different hub.
+- `hub_site_url` (String) Full URL of the hub site to associate with. Changing this moves the site to a different hub. A site moved to another hub or disconnected outside Terraform is moved back on the next apply.
 - `owner` (String) UPN of the site owner, e.g. admin@contoso.onmicrosoft.com. Required in App-Only context because there is no user identity. Only used when the site is created; changing it later doesn't change the site's owner.
 - `title` (String) Display name of the site. Changing this renames the site in place.
 - `url` (String) Full URL of the site, e.g. https://contoso.sharepoint.com/sites/hr.

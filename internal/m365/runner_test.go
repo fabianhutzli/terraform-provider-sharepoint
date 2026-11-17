@@ -430,3 +430,45 @@ exit 0
 		t.Errorf("Login() error = %v, want one naming v11.8.0 and the upgrade command", err)
 	}
 }
+
+func TestRequestArgs(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in version) echo '"v12.0.0"'; exit 0 ;; login|logout) exit 0 ;; esac
+for arg in "$@"; do echo "$arg"; done > %q
+echo '{}'
+`, log)
+	if err := os.WriteFile(filepath.Join(dir, "m365"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r := &Runner{AuthType: AuthTypeIdentity}
+
+	read := func() string {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Split(strings.TrimSpace(string(data)), "\n"), " ")
+	}
+
+	if _, err := r.Request(context.Background(), "post", "https://contoso.sharepoint.com/_api/x", []byte(`{"a":1}`),
+		map[string]string{"x-http-method": "MERGE", "if-match": "*"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `request --url https://contoso.sharepoint.com/_api/x --method post --accept application/json;odata=nometadata ` +
+		`--body {"a":1} --content-type application/json;odata=nometadata --if-match * --x-http-method MERGE`
+	if got := read(); got != want {
+		t.Errorf("args = %q\nwant   %q", got, want)
+	}
+
+	if _, err := r.Request(context.Background(), "get", "https://graph.microsoft.com/v1.0/sites/root", nil,
+		map[string]string{"accept": "application/json"}); err != nil {
+		t.Fatal(err)
+	}
+	want = `request --url https://graph.microsoft.com/v1.0/sites/root --method get --accept application/json`
+	if got := read(); got != want {
+		t.Errorf("args = %q\nwant   %q", got, want)
+	}
+}

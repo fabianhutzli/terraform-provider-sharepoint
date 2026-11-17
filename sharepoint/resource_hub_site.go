@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -55,7 +56,7 @@ func (r *HubSiteResource) Metadata(_ context.Context, req resource.MetadataReque
 // Schema defines the resource's Terraform schema.
 func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register).",
+		Description: "Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register). Deleting it deletes the site permanently, without the recycle bin, and changing url or lcid replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -76,10 +77,11 @@ func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Description: "UPN of the site owner, e.g. admin@contoso.onmicrosoft.com. Required in App-Only context because there is no user identity. Only used when the site is created; changing it later doesn't change the site's owner.",
 			},
 			"lcid": schema.Int64Attribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     int64default.StaticInt64(1033),
-				Description: "Locale ID for the default site language (1033=en-US, 1031=de-DE, 1036=fr-FR, 1040=it-IT).",
+				Optional:      true,
+				Computed:      true,
+				Default:       int64default.StaticInt64(1033),
+				Description:   "Locale ID for the default site language (1033=en-US, 1031=de-DE, 1036=fr-FR, 1040=it-IT). SharePoint can't change a site's language, so changing this replaces the site.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
 			},
 			"site_design": schema.StringAttribute{
 				Optional:    true,
@@ -91,13 +93,13 @@ func (r *HubSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"time_zone_id": schema.Int64Attribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "SharePoint time zone ID.",
+				Description: "SharePoint time zone ID. Only used when the site is created; changing it later has no effect.",
 			},
 			"requires_join_approval": schema.BoolAttribute{
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
-				Description: "When true, sites must be approved before they can join this hub.",
+				Description: "When true, sites must be approved before they can join this hub. Recorded in state only: version 11 and later of the m365 CLI can't set it, so it doesn't change the hub.",
 			},
 			"hub_logo_url": schema.StringAttribute{
 				Optional:    true,

@@ -7,12 +7,14 @@ import (
 	"strings"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -47,7 +49,7 @@ func (r *PermissionLevelResource) Metadata(_ context.Context, req resource.Metad
 // Schema defines the resource's Terraform schema.
 func (r *PermissionLevelResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). All attributes force replacement on change.",
+		Description: "Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). The name, description and permissions are updated in place, so groups and users keep their assignments; changing site_url replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -60,21 +62,20 @@ func (r *PermissionLevelResource) Schema(_ context.Context, _ resource.SchemaReq
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"name": schema.StringAttribute{
-				Required:      true,
-				Description:   "Display name of the permission level.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Required:    true,
+				Description: "Display name of the permission level. Changing this renames it in place.",
 			},
 			"description": schema.StringAttribute{
 				Optional:      true,
 				Computed:      true,
 				Description:   "Description of the permission level.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"base_permissions": schema.SetAttribute{
-				Required:      true,
-				ElementType:   types.StringType,
-				Description:   `Set of SharePoint permission flag names to include. Order is not significant. Changing this replaces the resource. Common values: ViewListItems, AddListItems, EditListItems, DeleteListItems, OpenItems, ViewVersions, DeleteVersions, ManagePersonalViews, ManageLists, ViewFormPages, Open, ViewPages, CreateAlerts, UseClientIntegration, UseRemoteAPIs, BrowseUserInfo, EditMyUserInfo.`,
-				PlanModifiers: []planmodifier.Set{setplanmodifier.RequiresReplace()},
+				Required:    true,
+				ElementType: types.StringType,
+				Description: `Set of SharePoint permission flag names to include. Order is not significant. Changing this updates the permission level in place. Common values: ViewListItems, AddListItems, EditListItems, DeleteListItems, OpenItems, ViewVersions, DeleteVersions, ManagePersonalViews, ManageLists, ViewFormPages, Open, ViewPages, CreateAlerts, UseClientIntegration, UseRemoteAPIs, BrowseUserInfo, EditMyUserInfo.`,
+				Validators:  []validator.Set{setvalidator.ValueStringsAre(stringvalidator.OneOf(permissionKindNames()...))},
 			},
 			"role_definition_id": schema.Int64Attribute{
 				Computed:      true,
@@ -202,12 +203,55 @@ func (r *PermissionLevelResource) Read(ctx context.Context, req resource.ReadReq
 
 // ---- Update ----
 
-// Update always fails: every attribute requires replacement, so the
-// framework never actually calls Update for this resource.
-func (r *PermissionLevelResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// All attributes are RequiresReplace, so Update is never called by the framework.
-	resp.Diagnostics.AddError("Update not supported",
-		"All sharepoint_permission_level attributes require resource replacement on change.")
+// Update changes the permission level in place with a MERGE request on the
+// role definition, because the CLI has no command for it. Replacing it
+// instead would remove it from every group and user that holds it.
+func (r *PermissionLevelResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state PermissionLevelModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var perms []string
+	resp.Diagnostics.Append(plan.BasePermissions.ElementsAs(ctx, &perms, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	high, low, err := basePermissionsMask(perms)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid base_permissions", err.Error())
+		return
+	}
+
+	update := map[string]any{
+		"Name":            plan.Name.ValueString(),
+		"BasePermissions": map[string]string{"High": high, "Low": low},
+	}
+	if !plan.Description.IsUnknown() && !plan.Description.IsNull() {
+		update["Description"] = plan.Description.ValueString()
+	}
+	body, err := json.Marshal(update)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to build the permission level update", err.Error())
+		return
+	}
+	url := fmt.Sprintf("%s/_api/web/roledefinitions(%d)", strings.TrimRight(state.SiteURL.ValueString(), "/"), state.RoleDefinitionID.ValueInt64())
+	if _, err := r.runner.Request(ctx, "post", url, body, map[string]string{
+		"x-http-method": "MERGE",
+		"if-match":      "*",
+	}); err != nil {
+		resp.Diagnostics.AddError("Failed to update permission level", err.Error())
+		return
+	}
+
+	plan.ID = state.ID
+	plan.RoleDefinitionID = state.RoleDefinitionID
+	if plan.Description.IsUnknown() || plan.Description.IsNull() {
+		plan.Description = state.Description
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
 // ---- Delete ----

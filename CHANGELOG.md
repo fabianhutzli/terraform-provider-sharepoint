@@ -11,9 +11,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Breaking:** the provider now needs version 12 or later of the m365 CLI (`npm install -g @pnp/cli-microsoft365@12`). It checks the version when it first signs in and stops with an error naming the installed version if it is older. Version 12 changed options and output the provider relies on.
 - `sharepoint_navigation_node`: `is_external` is deprecated and ignored, because version 12 of the CLI removed the option. SharePoint decides from the URL whether a link is external. Remove the attribute from your configuration.
 - `importgen` no longer writes `is_external` for navigation nodes.
+- `sharepoint_permission_level`: changing `name`, `description` or `base_permissions` updates the permission level in place instead of replacing it, so groups and users that hold it keep their assignments. Unknown permission names in `base_permissions` are rejected at plan time; they used to be ignored silently.
+- `sharepoint_site_group`: `permission_level` is now read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it, or `name`, updates the group in place instead of replacing it.
+- `sharepoint_hub_site`: changing `lcid` now replaces the site, like `sharepoint_site` and `sharepoint_associated_site`. It used to be ignored without a warning, because SharePoint can't change a site's language.
+- `sharepoint_site_script`: `content_hash` is known at plan time, so a `sharepoint_site_design_apply` that uses it as `content_version` only plans a change when the script's content changes in meaning.
+
+### Added
+
+- `sharepoint_site_script`, `sharepoint_site_design` and `sharepoint_site_design_apply` can be imported. Importing a design application adopts it without applying the design again.
 
 ### Fixed
 
+- `sharepoint_associated_site`: a site moved to another hub or disconnected outside Terraform now shows up as a change of `hub_site_url`, and the next apply moves it back. `hub_site_id` is updated after a move; it used to keep the old hub's ID.
+- `sharepoint_site_script`: a description left unset in configuration no longer shows as changing whenever another attribute does.
 - `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
 - `sharepoint_navigation_node`: a URL that SharePoint returns with a trailing slash, such as a link to a list, no longer shows as a change.
 - `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site` and `sharepoint_list` still delete permanently, as before. Version 12 of the CLI would otherwise move a deleted list to the recycle bin, and it no longer accepts the option the provider used to delete a site permanently.

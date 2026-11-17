@@ -15,6 +15,7 @@ import (
 )
 
 var _ resource.Resource = &SiteDesignApplyResource{}
+var _ resource.ResourceWithImportState = &SiteDesignApplyResource{}
 
 // SiteDesignApplyResource applies a sharepoint_site_design's site scripts to
 // a target site as a one-shot action, similar in spirit to null_resource
@@ -135,9 +136,19 @@ func (r *SiteDesignApplyResource) Read(ctx context.Context, req resource.ReadReq
 // Update runs "m365 spo sitedesign apply" again to re-apply the (possibly
 // new) site design.
 func (r *SiteDesignApplyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan SiteDesignApplyModel
+	var plan, state SiteDesignApplyModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// An import adopts a design that was already applied, so its first
+	// content_version is only recorded. The design is applied again once
+	// content_version or site_design_id changes after that.
+	if wasImported(ctx, req.Private) && state.ContentVersion.IsNull() && plan.SiteDesignID.Equal(state.SiteDesignID) {
+		plan.ID = state.ID
+		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 		return
 	}
 
@@ -159,6 +170,31 @@ func (r *SiteDesignApplyResource) Update(ctx context.Context, req resource.Updat
 func (r *SiteDesignApplyResource) Delete(_ context.Context, _ resource.DeleteRequest, _ *resource.DeleteResponse) {
 	// No CLI call: a site design's actions (e.g. lists it created) cannot be rolled
 	// back, so deleting this resource simply forgets it in Terraform state.
+}
+
+// ---- Import ----
+
+// ImportState adopts a site design that was already applied to a site, by
+// "<site_url>|<site_design_id>". It applies nothing: content_version is left
+// unset, and the first value configured for it is only recorded.
+func (r *SiteDesignApplyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	siteURL, designID, err := splitImportID(req.ID, "site_design_id")
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
+		return
+	}
+	designID = strings.Trim(designID, "{}")
+	if !guidPattern.MatchString(designID) {
+		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("expected the site design's ID, a GUID, after the site URL, got %q", designID))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, SiteDesignApplyModel{
+		ID:             types.StringValue(siteURL + "|" + designID),
+		SiteURL:        types.StringValue(siteURL),
+		SiteDesignID:   types.StringValue(designID),
+		ContentVersion: types.StringNull(),
+	})...)
+	resp.Diagnostics.Append(markImported(ctx, resp.Private)...)
 }
 
 // ---- helpers ----

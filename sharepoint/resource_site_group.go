@@ -46,7 +46,7 @@ func (r *SiteGroupResource) Metadata(_ context.Context, req resource.MetadataReq
 // Schema defines the resource's Terraform schema.
 func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The description can be updated in-place; all other attributes force replacement.",
+		Description: "Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The name, description and permission level can be updated in place; changing site_url replaces the group.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -59,9 +59,8 @@ func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"name": schema.StringAttribute{
-				Required:      true,
-				Description:   "Display name of the SharePoint site group.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Required:    true,
+				Description: "Display name of the SharePoint site group. Changing this renames the group in place.",
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
@@ -69,16 +68,14 @@ func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Description: "Description of the site group. Can be updated in-place.",
 			},
 			"permission_level": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "Name of the permission level (role definition) to assign to this group, e.g. Contribute, Read, or a custom level name. Changing this replaces the resource.",
-				// UseStateForUnknown has to run first: when this is unset in config,
-				// any other change makes it unknown, which RequiresReplace would
-				// otherwise treat as a change and delete the group.
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplace(),
-				},
+				Optional: true,
+				Computed: true,
+				Description: "Name of the permission level (role definition) the group holds on the site, e.g. Contribute, Read, or a custom level name. " +
+					"Read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it replaces the group's " +
+					"role assignment on the site in place; the group itself is kept. Leave it unset to not manage the group's permissions.",
+				// Unset in config, keep the refreshed value instead of planning it
+				// as unknown on every other change.
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"group_id": schema.Int64Attribute{
 				Computed:      true,
@@ -192,15 +189,40 @@ func (r *SiteGroupResource) Read(ctx context.Context, req resource.ReadRequest, 
 
 	state.Name = types.StringValue(group.Title)
 	state.Description = types.StringValue(group.Description)
-	// permission_level is not returned by spo group get; keep the value from state.
+
+	// spo group get doesn't return the group's permission level; it comes from
+	// the site's role assignments.
+	level, err := r.permissionLevel(ctx, state.SiteURL.ValueString(), state.GroupID.ValueInt64())
+	if err != nil {
+		// A group with several levels can't be represented. Keep the recorded
+		// value rather than fail every refresh of the configuration.
+		resp.Diagnostics.AddWarning("Could not refresh the site group's permission level", err.Error())
+	} else {
+		state.PermissionLevel = types.StringValue(level)
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
+// permissionLevel returns the permission level the group holds on the site,
+// or "" if it holds none.
+func (r *SiteGroupResource) permissionLevel(ctx context.Context, siteURL string, groupID int64) (string, error) {
+	webJSON, err := r.runner.Run(ctx, "spo", "web", "get", "--url", siteURL, "--withPermissions")
+	if err != nil {
+		return "", fmt.Errorf("reading site permissions: %w", err)
+	}
+	var web webRoleAssignmentsResponse
+	if err := json.Unmarshal(webJSON, &web); err != nil {
+		return "", fmt.Errorf("parsing site permissions response: %w", err)
+	}
+	return web.groupPermissionLevel(groupID)
+}
+
 // ---- Update ----
 
-// Update runs "m365 spo group set" to update the group's description
-// (the only attribute that can change in place).
+// Update runs "m365 spo group set" to rename the group or change its
+// description, and replaces its role assignment on the site when
+// permission_level changes.
 func (r *SiteGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state SiteGroupModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -209,25 +231,57 @@ func (r *SiteGroupResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	// Only description is updatable in-place; permission_level and name are RequiresReplace.
-	if plan.Description.Equal(state.Description) {
-		plan.ID = state.ID
-		plan.GroupID = state.GroupID
-		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-		return
+	siteURL := state.SiteURL.ValueString()
+	groupID := fmt.Sprintf("%d", state.GroupID.ValueInt64())
+
+	var changes []string
+	if !plan.Name.Equal(state.Name) {
+		changes = append(changes, "--newName", plan.Name.ValueString())
+	}
+	if !plan.Description.IsUnknown() && !plan.Description.Equal(state.Description) {
+		changes = append(changes, "--description", plan.Description.ValueString())
+	}
+	if len(changes) > 0 {
+		setArgs := append([]string{"spo", "group", "set", "--webUrl", siteURL, "--id", groupID}, changes...)
+		if err := r.runner.Exec(ctx, setArgs...); err != nil {
+			resp.Diagnostics.AddError("Failed to update site group", err.Error())
+			return
+		}
 	}
 
-	if err := r.runner.Exec(ctx, "spo", "group", "set",
-		"--webUrl", state.SiteURL.ValueString(),
-		"--id", fmt.Sprintf("%d", state.GroupID.ValueInt64()),
-		"--description", plan.Description.ValueString(),
-	); err != nil {
-		resp.Diagnostics.AddError("Failed to update site group description", err.Error())
-		return
+	if !plan.PermissionLevel.IsUnknown() && !plan.PermissionLevel.Equal(state.PermissionLevel) {
+		// removeroleassignment drops every level the group holds on the site,
+		// which is at most the one recorded in state.
+		if state.PermissionLevel.ValueString() != "" {
+			if err := r.runner.Exec(ctx, "spo", "web", "roleassignment", "remove",
+				"--webUrl", siteURL,
+				"--principalId", groupID,
+				"--force",
+			); err != nil {
+				resp.Diagnostics.AddError("Failed to remove the site group's permission level", err.Error())
+				return
+			}
+		}
+		if level := plan.PermissionLevel.ValueString(); level != "" {
+			if err := r.runner.Exec(ctx, "spo", "web", "roleassignment", "add",
+				"--webUrl", siteURL,
+				"--principalId", groupID,
+				"--roleDefinitionName", level,
+			); err != nil {
+				resp.Diagnostics.AddError("Failed to assign permission level to site group", err.Error())
+				return
+			}
+		}
 	}
 
 	plan.ID = state.ID
 	plan.GroupID = state.GroupID
+	if plan.Description.IsUnknown() {
+		plan.Description = state.Description
+	}
+	if plan.PermissionLevel.IsUnknown() {
+		plan.PermissionLevel = state.PermissionLevel
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -282,17 +336,7 @@ func (r *SiteGroupResource) ImportState(ctx context.Context, req resource.Import
 		return
 	}
 
-	webJSON, err := r.runner.Run(ctx, "spo", "web", "get", "--url", siteURL, "--withPermissions")
-	if err != nil {
-		resp.Diagnostics.AddError("Failed to read site permissions", err.Error())
-		return
-	}
-	var web webRoleAssignmentsResponse
-	if err := json.Unmarshal(webJSON, &web); err != nil {
-		resp.Diagnostics.AddError("Failed to parse site permissions response", err.Error())
-		return
-	}
-	permissionLevel, err := web.groupPermissionLevel(groupID)
+	permissionLevel, err := r.permissionLevel(ctx, siteURL, groupID)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import site group", err.Error())
 		return
