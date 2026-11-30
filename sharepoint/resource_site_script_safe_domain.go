@@ -151,24 +151,30 @@ func (r *SiteScriptSafeDomainResource) ImportState(ctx context.Context, req reso
 // safe domains. They are read with CSOM: REST returns the collection's items
 // without their names.
 // addSafeDomain adds domain to the site's safe domains and checks that it
-// stays there. On a site that is still being set up, SharePoint can accept the
-// domain and then lose it: something else saves the site at the same time,
-// such as a site design or the hub's join design, with the domains it read
-// before. So a lost domain is added again, a few times, before giving up.
+// stays there. On a site that is still being set up, SharePoint can answer the
+// add with a 404, or accept the domain and then lose it: something else saves
+// the site at the same time, such as a site design or the hub's join design,
+// with the domains it read before. So the domain is added again until it
+// stays, for up to safeDomainTimeout.
 func addSafeDomain(ctx context.Context, runner *m365.Runner, siteURL, domain string) error {
 	const (
-		attempts = 5
-		settle   = 10 * time.Second
+		safeDomainTimeout = 2 * time.Minute
+		settle            = 10 * time.Second
 	)
 	body, _ := json.Marshal(map[string]any{"parameters": map[string]string{"DomainName": domain}})
-	for attempt := 1; ; attempt++ {
-		if _, err := runner.Request(ctx, "post", strings.TrimRight(siteURL, "/")+"/_api/site/CustomScriptSafeDomains/Create", body, nil); err != nil {
-			return err
+	deadline := time.Now().Add(safeDomainTimeout)
+	for {
+		_, addErr := runner.Request(ctx, "post", strings.TrimRight(siteURL, "/")+"/_api/site/CustomScriptSafeDomains/Create", body, nil)
+		if addErr != nil && (!m365.IsNotFound(addErr) || time.Now().After(deadline)) {
+			return addErr
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(settle):
+		}
+		if addErr != nil {
+			continue
 		}
 		found, err := safeDomainExists(ctx, runner, siteURL, domain)
 		if err != nil {
@@ -177,8 +183,8 @@ func addSafeDomain(ctx context.Context, runner *m365.Runner, siteURL, domain str
 		if found {
 			return nil
 		}
-		if attempt == attempts {
-			return fmt.Errorf("SharePoint accepted %q %d times, but each time it was gone from the site's safe domains %s later", domain, attempts, settle)
+		if time.Now().After(deadline) {
+			return fmt.Errorf("SharePoint accepted %q, but it kept disappearing from the site's safe domains for %s", domain, safeDomainTimeout)
 		}
 	}
 }
