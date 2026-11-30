@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -85,14 +86,8 @@ func (r *SiteScriptSafeDomainResource) Create(ctx context.Context, req resource.
 		return
 	}
 	if !found {
-		body, _ := json.Marshal(map[string]any{"parameters": map[string]string{"DomainName": domain}})
-		if _, err := r.runner.Request(ctx, "post", strings.TrimRight(siteURL, "/")+"/_api/site/CustomScriptSafeDomains/Create", body, nil); err != nil {
+		if err := addSafeDomain(ctx, r.runner, siteURL, domain); err != nil {
 			resp.Diagnostics.AddError("Failed to add safe domain", err.Error())
-			return
-		}
-		if found, err = safeDomainExists(ctx, r.runner, siteURL, domain); err != nil || !found {
-			resp.Diagnostics.AddError("Safe domain not found after adding it",
-				fmt.Sprintf("SharePoint accepted %q but doesn't list it among the site's safe domains (error: %v).", domain, err))
 			return
 		}
 	}
@@ -155,6 +150,39 @@ func (r *SiteScriptSafeDomainResource) ImportState(ctx context.Context, req reso
 // safeDomainExists reports whether a domain is among the site collection's
 // safe domains. They are read with CSOM: REST returns the collection's items
 // without their names.
+// addSafeDomain adds domain to the site's safe domains and checks that it
+// stays there. On a site that is still being set up, SharePoint can accept the
+// domain and then lose it: something else saves the site at the same time,
+// such as a site design or the hub's join design, with the domains it read
+// before. So a lost domain is added again, a few times, before giving up.
+func addSafeDomain(ctx context.Context, runner *m365.Runner, siteURL, domain string) error {
+	const (
+		attempts = 5
+		settle   = 10 * time.Second
+	)
+	body, _ := json.Marshal(map[string]any{"parameters": map[string]string{"DomainName": domain}})
+	for attempt := 1; ; attempt++ {
+		if _, err := runner.Request(ctx, "post", strings.TrimRight(siteURL, "/")+"/_api/site/CustomScriptSafeDomains/Create", body, nil); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(settle):
+		}
+		found, err := safeDomainExists(ctx, runner, siteURL, domain)
+		if err != nil {
+			return fmt.Errorf("reading the safe domains after adding %q: %w", domain, err)
+		}
+		if found {
+			return nil
+		}
+		if attempt == attempts {
+			return fmt.Errorf("SharePoint accepted %q %d times, but each time it was gone from the site's safe domains %s later", domain, attempts, settle)
+		}
+	}
+}
+
 func safeDomainExists(ctx context.Context, runner *m365.Runner, siteURL, domain string) (bool, error) {
 	parts, err := csomProcessQuery(ctx, runner, siteURL,
 		`<Query Id="10" ObjectPathId="3"><Query SelectAllProperties="true"><Properties /></Query><ChildItemQuery SelectAllProperties="true"><Properties /></ChildItemQuery></Query>`,
