@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Changed
 
 - **Breaking:** the provider now needs version 12 or later of the m365 CLI (`npm install -g @pnp/cli-microsoft365@12`). It checks the version when it first signs in and stops with an error naming the installed version if it is older. Version 12 changed options and output the provider relies on.
@@ -24,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sharepoint_list_role_inheritance` and `sharepoint_list_role_assignment`: give a list its own permissions and grant permission levels on it. Destroying an assignment removes only that one permission level.
 - `sharepoint_site_regional_settings`: sets a site's locale and time zone at any time, not only when the site is created.
 - `sharepoint_site_multilingual`: turns the multilingual user interface on or off, sets the exact alternate languages, and turns page translation on or off.
-- `sharepoint_site_script_safe_domain`: allows contributors to embed content from a domain (HTML Field Security). Works on sites that don't allow custom script.
+- `sharepoint_site_script_safe_domain`: allows contributors to embed content from a domain (HTML Field Security). Works on sites that don't allow custom script. On a site that is still being set up, SharePoint can reject or lose a new domain, so the provider adds it again until it stays, for up to 2 minutes.
 - `sharepoint_hub_site`: `site_design_id`, the site design SharePoint applies to every site that joins the hub.
 - `sharepoint_site_group`: `owner_group_id`, to make another site group, such as the site's Owners group, the group's owner.
 - `sharepoint_site_script`, `sharepoint_site_design`: `version`, the version number SharePoint stores, which it only changes when it is set.
@@ -38,7 +40,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
 - `sharepoint_navigation_node`: a URL that SharePoint returns with a trailing slash, such as a link to a list, no longer shows as a change.
 - `sharepoint_site`, `sharepoint_associated_site` and `sharepoint_hub_site`: creating a site now also waits, for up to 2 minutes, until SharePoint has named its default groups after the site's title. For about half a minute after creation they carry a placeholder name, such as "Besitzer von Website", so a group member referring to the group by its name failed with "group not found", and `sharepoint_site_associated_groups` returned the placeholder names.
-- `sharepoint_site_script_safe_domain`: adding a domain to a site that is still being set up no longer fails. SharePoint can answer with a 404 at that point, or accept the domain and lose it while a site design runs on the site at the same time. The domain is now added again until it stays, for up to 2 minutes. Creating a safe domain takes about 10 seconds longer, because the provider checks that the domain stays.
 - Destroying a site together with its lists, views, fields, groups, group members, permissions or other settings no longer fails with errors such as "List does not exist." or "[object Object]" when the site or list is deleted first. That happened when the resources don't reference each other, as in configurations written by `importgen`, so Terraform deletes them all at once. A remove that fails now checks whether the object is still there, and only reports the error if it is.
 - `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site` and `sharepoint_list` still delete permanently, as before. Version 12 of the CLI would otherwise move a deleted list to the recycle bin, and it no longer accepts the option the provider used to delete a site permanently.
 
