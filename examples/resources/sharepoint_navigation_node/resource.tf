@@ -10,6 +10,5 @@ resource "sharepoint_navigation_node" "intranet" {
   location           = "TopNavigationBar"
   title              = "Contoso Intranet"
   url                = "https://intranet.contoso.com"
-  is_external        = true
   open_in_new_window = true
 }

@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+### Changed
+
+- **Breaking:** the provider now needs version 12 or later of the m365 CLI (`npm install -g @pnp/cli-microsoft365@12`). It checks the version when it first signs in and stops with an error naming the installed version if it is older. Version 12 changed options and output the provider relies on.
+- `sharepoint_navigation_node`: `is_external` is deprecated and ignored, because version 12 of the CLI removed the option. SharePoint decides from the URL whether a link is external. Remove the attribute from your configuration.
+- `importgen` no longer writes `is_external` for navigation nodes.
+- `sharepoint_permission_level`: changing `name`, `description` or `base_permissions` updates the permission level in place instead of replacing it, so groups and users that hold it keep their assignments. Unknown permission names in `base_permissions` are rejected at plan time; they used to be ignored silently.
+- `sharepoint_site_group`: `permission_level` is now read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it, or `name`, updates the group in place instead of replacing it.
+- `sharepoint_hub_site`: changing `lcid` now replaces the site, like `sharepoint_site` and `sharepoint_associated_site`. It used to be ignored without a warning, because SharePoint can't change a site's language.
+- `sharepoint_site_script`: `content_hash` is known at plan time, so a `sharepoint_site_design_apply` that uses it as `content_version` only plans a change when the script's content changes in meaning.
+
+### Added
+
+- Data sources `sharepoint_site_associated_groups` (a site's Owners, Members and Visitors groups), `sharepoint_role_definition` (a permission level by name or built-in role type, independent of the site's language) and `sharepoint_hub_site` (a hub's IDs and settings, including the site design it applies).
+- `sharepoint_site_admin`: makes a user or Entra group an additional site collection administrator, leaving the other administrators alone.
+- `sharepoint_site_group_entra_members`: sets the exact Entra groups in a site group and removes others, while individual users stay.
+- `sharepoint_list_role_inheritance` and `sharepoint_list_role_assignment`: give a list its own permissions and grant permission levels on it. Destroying an assignment removes only that one permission level.
+- `sharepoint_site_regional_settings`: sets a site's locale and time zone at any time, not only when the site is created.
+- `sharepoint_site_multilingual`: turns the multilingual user interface on or off, sets the exact alternate languages, and turns page translation on or off.
+- `sharepoint_site_script_safe_domain`: allows contributors to embed content from a domain (HTML Field Security). Works on sites that don't allow custom script. On a site that is still being set up, SharePoint can reject or lose a new domain, so the provider adds it again until it stays, for up to 2 minutes.
+- `sharepoint_hub_site`: `site_design_id`, the site design SharePoint applies to every site that joins the hub.
+- `sharepoint_site_group`: `owner_group_id`, to make another site group, such as the site's Owners group, the group's owner.
+- `sharepoint_site_script`, `sharepoint_site_design`: `version`, the version number SharePoint stores, which it only changes when it is set.
+- `sharepoint_site_script`, `sharepoint_site_design` and `sharepoint_site_design_apply` can be imported. Importing a design application adopts it without applying the design again.
+
+### Fixed
+
+- `sharepoint_hub_site`: `requires_join_approval` is now applied to the hub and read back from it. It used to be recorded in state only. Left unset, the hub's current setting is recorded instead of being assumed false.
+- `sharepoint_associated_site`: a site moved to another hub or disconnected outside Terraform now shows up as a change of `hub_site_url`, and the next apply moves it back. `hub_site_id` is updated after a move; it used to keep the old hub's ID.
+- `sharepoint_site_script`: a description left unset in configuration no longer shows as changing whenever another attribute does.
+- `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
+- `sharepoint_navigation_node`: a URL that SharePoint returns with a trailing slash, such as a link to a list, no longer shows as a change.
+- `sharepoint_site`, `sharepoint_associated_site` and `sharepoint_hub_site`: creating a site now also waits, for up to 2 minutes, until SharePoint has named its default groups after the site's title. For about half a minute after creation they carry a placeholder name, such as "Besitzer von Website", so a group member referring to the group by its name failed with "group not found", and `sharepoint_site_associated_groups` returned the placeholder names.
+- Destroying a site together with its lists, views, fields, groups, group members, permissions or other settings no longer fails with errors such as "List does not exist." or "[object Object]" when the site or list is deleted first. That happened when the resources don't reference each other, as in configurations written by `importgen`, so Terraform deletes them all at once. A remove that fails now checks whether the object is still there, and only reports the error if it is.
+- `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site` and `sharepoint_list` still delete permanently, as before. Version 12 of the CLI would otherwise move a deleted list to the recycle bin, and it no longer accepts the option the provider used to delete a site permanently.
+
 ## [0.2.0] - 2026-11-16
 
 ### Added

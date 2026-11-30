@@ -7,8 +7,10 @@ A Terraform provider for managing Microsoft SharePoint Online resources — site
 This provider does not call the SharePoint/Graph REST APIs directly. Instead, it shells out to the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`), a Node.js command-line tool, for every operation. **The `m365` CLI must be installed and on `PATH` on the machine running Terraform** — this provider will fail at apply time if it isn't found.
 
 ```sh
-npm install -g @pnp/cli-microsoft365
+npm install -g @pnp/cli-microsoft365@12
 ```
+
+The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older. Version 12 keeps its sign-in tokens in the operating system's credential store (the Keychain on macOS, libsecret on Linux). On a Linux runner without libsecret it falls back to `~/.cli-m365-msal-cache.json`.
 
 ## Installation
 
@@ -19,7 +21,7 @@ terraform {
   required_providers {
     sharepoint = {
       source  = "fabianhutzli/sharepoint"
-      version = "~> 0.2"
+      version = "~> 0.3"
     }
   }
 }
@@ -110,9 +112,24 @@ terraform plan
 
 The generated configuration holds the real values, so the first plan should show only imports and no changes. Check that before applying. Anything it can't import is listed in a comment at the top of the file, such as individual users in site groups, calendar views, and the system lists SharePoint provisions itself (Site Pages, Style Library, Form Templates). The site, its lists and its fields get `lifecycle { prevent_destroy = true }`; pass `-prevent-destroy=false` to leave it out.
 
-Navigation nodes are recorded with `open_in_new_window = false`, because SharePoint doesn't report it. Set it to `true` on any node that opens in a new window, or the first update to that node resets it.
-
 Run `importgen` once per site, then maintain the configuration it wrote. Running it again over a workspace that has already imported can produce different resource names: site, list and view names come from their URLs and survive a rename, but site group and navigation node names come from their titles. Terraform plans a renamed resource as a destroy of the old name plus an import of the new one, and `prevent_destroy` can't stop that, because it was in the removed block. If you do regenerate, read the plan, and map old names to new ones with [`moved` blocks](https://developer.hashicorp.com/terraform/language/moved) or `terraform state mv` before applying.
+
+## Protecting sites
+
+Deleting a `sharepoint_site`, `sharepoint_associated_site` or `sharepoint_hub_site` deletes the site permanently. It doesn't go to the recycle bin, so it can't be restored. Changing `url`, `lcid` or `site_type` replaces the site, which deletes it the same way, because SharePoint can't change them on an existing site.
+
+Protect sites that hold content:
+
+- Add `lifecycle { prevent_destroy = true }` to each site. `importgen` does this for you.
+- `prevent_destroy` only guards resources that are still in the configuration. Removing a site's block, or renaming it without a `moved` block, plans a delete that it can't stop. In CI, save the plan and fail the pipeline if it deletes or replaces a site:
+
+```sh
+terraform plan -out=tfplan
+terraform show -json tfplan | jq -e '
+  [.resource_changes[]
+   | select(.type | test("^sharepoint_(site|associated_site|hub_site)$"))
+   | select(.change.actions | index("delete"))] | length == 0'
+```
 
 ## Resources
 
@@ -124,6 +141,11 @@ Run `importgen` once per site, then maintain the configuration it wrote. Running
 | `sharepoint_permission_level` | Creates a custom permission level (role definition) |
 | `sharepoint_site_group` | Creates a site group with an assigned permission level |
 | `sharepoint_site_group_member` | Adds an Entra ID security group as a member of a site group |
+| `sharepoint_site_group_entra_members` | Sets the exact Entra groups in a site group, leaving users alone |
+| `sharepoint_site_admin` | Makes a user or Entra group an additional site collection administrator |
+| `sharepoint_site_regional_settings` | Sets a site's locale and time zone |
+| `sharepoint_site_multilingual` | Sets a site's alternate languages and page translation |
+| `sharepoint_site_script_safe_domain` | Allows embedding content from a domain (HTML Field Security) |
 | `sharepoint_site_script` | Creates a site script (JSON list of provisioning actions) |
 | `sharepoint_site_design` | Creates a site design referencing one or more site scripts |
 | `sharepoint_site_design_apply` | Applies a site design's scripts to a target site |
@@ -137,6 +159,14 @@ Run `importgen` once per site, then maintain the configuration it wrote. Running
 | `sharepoint_theme_apply` | Applies a theme to a target site |
 | `sharepoint_list` | Creates and manages a SharePoint list |
 | `sharepoint_list_view` | Creates a view on a SharePoint list |
+| `sharepoint_list_role_inheritance` | Gives a list its own permissions |
+| `sharepoint_list_role_assignment` | Grants a permission level on a list to a group or user |
+
+| Data source | Purpose |
+|---|---|
+| `sharepoint_site_associated_groups` | A site's Owners, Members and Visitors groups |
+| `sharepoint_role_definition` | A permission level, by name or built-in role type |
+| `sharepoint_hub_site` | A hub site's IDs and settings, by URL |
 
 Full attribute-level documentation is in [docs/](docs/) and on the [Terraform Registry](https://registry.terraform.io/providers/fabianhutzli/sharepoint/latest/docs).
 

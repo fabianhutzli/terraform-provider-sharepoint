@@ -35,6 +35,7 @@ type SiteGroupModel struct {
 	Name            types.String `tfsdk:"name"`
 	Description     types.String `tfsdk:"description"`
 	PermissionLevel types.String `tfsdk:"permission_level"`
+	OwnerGroupID    types.Int64  `tfsdk:"owner_group_id"`
 	GroupID         types.Int64  `tfsdk:"group_id"`
 }
 
@@ -46,7 +47,7 @@ func (r *SiteGroupResource) Metadata(_ context.Context, req resource.MetadataReq
 // Schema defines the resource's Terraform schema.
 func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The description can be updated in-place; all other attributes force replacement.",
+		Description: "Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The name, description and permission level can be updated in place; changing site_url replaces the group.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -59,9 +60,8 @@ func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"name": schema.StringAttribute{
-				Required:      true,
-				Description:   "Display name of the SharePoint site group.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Required:    true,
+				Description: "Display name of the SharePoint site group. Changing this renames the group in place.",
 			},
 			"description": schema.StringAttribute{
 				Optional:    true,
@@ -69,16 +69,21 @@ func (r *SiteGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Description: "Description of the site group. Can be updated in-place.",
 			},
 			"permission_level": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "Name of the permission level (role definition) to assign to this group, e.g. Contribute, Read, or a custom level name. Changing this replaces the resource.",
-				// UseStateForUnknown has to run first: when this is unset in config,
-				// any other change makes it unknown, which RequiresReplace would
-				// otherwise treat as a change and delete the group.
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplace(),
-				},
+				Optional: true,
+				Computed: true,
+				Description: "Name of the permission level (role definition) the group holds on the site, e.g. Contribute, Read, or a custom level name. " +
+					"Read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it replaces the group's " +
+					"role assignment on the site in place; the group itself is kept. Leave it unset to not manage the group's permissions.",
+				// Unset in config, keep the refreshed value instead of planning it
+				// as unknown on every other change.
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"owner_group_id": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				Description: "Numeric ID of the site group that owns this group and so can manage its members, e.g. the site's Owners group " +
+					"from the sharepoint_site_associated_groups data source. Null when a user owns the group. Unset, the current owner is only recorded.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"group_id": schema.Int64Attribute{
 				Computed:      true,
@@ -157,6 +162,19 @@ func (r *SiteGroupResource) Create(ctx context.Context, req resource.CreateReque
 		}
 	}
 
+	if knownInt(plan.OwnerGroupID) {
+		if err := setSiteGroupOwner(ctx, r.runner, plan.SiteURL.ValueString(), plan.GroupID.ValueInt64(), plan.OwnerGroupID.ValueInt64()); err != nil {
+			resp.Diagnostics.AddError("Failed to set the site group's owner", err.Error())
+			return
+		}
+	}
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, plan.SiteURL.ValueString(), plan.GroupID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+	plan.OwnerGroupID = owner
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -192,15 +210,47 @@ func (r *SiteGroupResource) Read(ctx context.Context, req resource.ReadRequest, 
 
 	state.Name = types.StringValue(group.Title)
 	state.Description = types.StringValue(group.Description)
-	// permission_level is not returned by spo group get; keep the value from state.
+
+	// spo group get doesn't return the group's permission level; it comes from
+	// the site's role assignments.
+	level, err := r.permissionLevel(ctx, state.SiteURL.ValueString(), state.GroupID.ValueInt64())
+	if err != nil {
+		// A group with several levels can't be represented. Keep the recorded
+		// value rather than fail every refresh of the configuration.
+		resp.Diagnostics.AddWarning("Could not refresh the site group's permission level", err.Error())
+	} else {
+		state.PermissionLevel = types.StringValue(level)
+	}
+
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, state.SiteURL.ValueString(), state.GroupID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+	state.OwnerGroupID = owner
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
+// permissionLevel returns the permission level the group holds on the site,
+// or "" if it holds none.
+func (r *SiteGroupResource) permissionLevel(ctx context.Context, siteURL string, groupID int64) (string, error) {
+	webJSON, err := r.runner.Run(ctx, "spo", "web", "get", "--url", siteURL, "--withPermissions")
+	if err != nil {
+		return "", fmt.Errorf("reading site permissions: %w", err)
+	}
+	var web webRoleAssignmentsResponse
+	if err := json.Unmarshal(webJSON, &web); err != nil {
+		return "", fmt.Errorf("parsing site permissions response: %w", err)
+	}
+	return web.groupPermissionLevel(groupID)
+}
+
 // ---- Update ----
 
-// Update runs "m365 spo group set" to update the group's description
-// (the only attribute that can change in place).
+// Update runs "m365 spo group set" to rename the group or change its
+// description, and replaces its role assignment on the site when
+// permission_level changes.
 func (r *SiteGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state SiteGroupModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -209,25 +259,67 @@ func (r *SiteGroupResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	// Only description is updatable in-place; permission_level and name are RequiresReplace.
-	if plan.Description.Equal(state.Description) {
-		plan.ID = state.ID
-		plan.GroupID = state.GroupID
-		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
-		return
+	siteURL := state.SiteURL.ValueString()
+	groupID := fmt.Sprintf("%d", state.GroupID.ValueInt64())
+
+	var changes []string
+	if !plan.Name.Equal(state.Name) {
+		changes = append(changes, "--newName", plan.Name.ValueString())
+	}
+	if !plan.Description.IsUnknown() && !plan.Description.Equal(state.Description) {
+		changes = append(changes, "--description", plan.Description.ValueString())
+	}
+	if len(changes) > 0 {
+		setArgs := append([]string{"spo", "group", "set", "--webUrl", siteURL, "--id", groupID}, changes...)
+		if err := r.runner.Exec(ctx, setArgs...); err != nil {
+			resp.Diagnostics.AddError("Failed to update site group", err.Error())
+			return
+		}
 	}
 
-	if err := r.runner.Exec(ctx, "spo", "group", "set",
-		"--webUrl", state.SiteURL.ValueString(),
-		"--id", fmt.Sprintf("%d", state.GroupID.ValueInt64()),
-		"--description", plan.Description.ValueString(),
-	); err != nil {
-		resp.Diagnostics.AddError("Failed to update site group description", err.Error())
-		return
+	if !plan.PermissionLevel.IsUnknown() && !plan.PermissionLevel.Equal(state.PermissionLevel) {
+		// removeroleassignment drops every level the group holds on the site,
+		// which is at most the one recorded in state.
+		if state.PermissionLevel.ValueString() != "" {
+			if err := r.runner.Exec(ctx, "spo", "web", "roleassignment", "remove",
+				"--webUrl", siteURL,
+				"--principalId", groupID,
+				"--force",
+			); err != nil {
+				resp.Diagnostics.AddError("Failed to remove the site group's permission level", err.Error())
+				return
+			}
+		}
+		if level := plan.PermissionLevel.ValueString(); level != "" {
+			if err := r.runner.Exec(ctx, "spo", "web", "roleassignment", "add",
+				"--webUrl", siteURL,
+				"--principalId", groupID,
+				"--roleDefinitionName", level,
+			); err != nil {
+				resp.Diagnostics.AddError("Failed to assign permission level to site group", err.Error())
+				return
+			}
+		}
+	}
+
+	if knownInt(plan.OwnerGroupID) && !plan.OwnerGroupID.Equal(state.OwnerGroupID) {
+		if err := setSiteGroupOwner(ctx, r.runner, siteURL, state.GroupID.ValueInt64(), plan.OwnerGroupID.ValueInt64()); err != nil {
+			resp.Diagnostics.AddError("Failed to set the site group's owner", err.Error())
+			return
+		}
 	}
 
 	plan.ID = state.ID
 	plan.GroupID = state.GroupID
+	if plan.OwnerGroupID.IsUnknown() {
+		plan.OwnerGroupID = state.OwnerGroupID
+	}
+	if plan.Description.IsUnknown() {
+		plan.Description = state.Description
+	}
+	if plan.PermissionLevel.IsUnknown() {
+		plan.PermissionLevel = state.PermissionLevel
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -246,7 +338,8 @@ func (r *SiteGroupResource) Delete(ctx context.Context, req resource.DeleteReque
 		"--id", fmt.Sprintf("%d", state.GroupID.ValueInt64()),
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err, "spo", "group", "get",
+		"--webUrl", state.SiteURL.ValueString(), "--id", fmt.Sprintf("%d", state.GroupID.ValueInt64())) {
 		resp.Diagnostics.AddError("Failed to remove site group", err.Error())
 	}
 }
@@ -282,23 +375,20 @@ func (r *SiteGroupResource) ImportState(ctx context.Context, req resource.Import
 		return
 	}
 
-	webJSON, err := r.runner.Run(ctx, "spo", "web", "get", "--url", siteURL, "--withPermissions")
-	if err != nil {
-		resp.Diagnostics.AddError("Failed to read site permissions", err.Error())
-		return
-	}
-	var web webRoleAssignmentsResponse
-	if err := json.Unmarshal(webJSON, &web); err != nil {
-		resp.Diagnostics.AddError("Failed to parse site permissions response", err.Error())
-		return
-	}
-	permissionLevel, err := web.groupPermissionLevel(groupID)
+	permissionLevel, err := r.permissionLevel(ctx, siteURL, groupID)
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot import site group", err.Error())
 		return
 	}
 
+	owner, err := siteGroupOwnerGroupID(ctx, r.runner, siteURL, groupID)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site group's owner", err.Error())
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, SiteGroupModel{
+		OwnerGroupID:    owner,
 		ID:              types.StringValue(fmt.Sprintf("%s|%d", siteURL, groupID)),
 		SiteURL:         types.StringValue(siteURL),
 		Name:            types.StringValue(group.Title),
@@ -354,4 +444,37 @@ type siteGroupResponse struct {
 	Id          int    `json:"Id"`
 	Title       string `json:"Title"`
 	Description string `json:"Description"`
+}
+
+// setSiteGroupOwner makes another site group the owner of a group. It uses
+// CSOM: REST's SetUserAsOwner only accepts users and silently ignores a
+// group's ID.
+func setSiteGroupOwner(ctx context.Context, runner *m365.Runner, siteURL string, groupID, ownerGroupID int64) error {
+	_, err := csomProcessQuery(ctx, runner, siteURL,
+		`<SetProperty Id="10" ObjectPathId="6" Name="Owner"><Parameter ObjectPathId="8" /></SetProperty><Method Name="Update" Id="11" ObjectPathId="6" />`,
+		csomWebPaths+`<Property Id="4" ParentId="2" Name="SiteGroups" />`+
+			fmt.Sprintf(`<Method Id="6" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">%d</Parameter></Parameters></Method>`, groupID)+
+			fmt.Sprintf(`<Method Id="8" ParentId="4" Name="GetById"><Parameters><Parameter Type="Int32">%d</Parameter></Parameters></Method>`, ownerGroupID))
+	return err
+}
+
+// siteGroupOwnerGroupID returns the ID of the site group that owns a group,
+// or null if a user owns it.
+func siteGroupOwnerGroupID(ctx context.Context, runner *m365.Runner, siteURL string, groupID int64) (types.Int64, error) {
+	out, err := runner.Request(ctx, "get",
+		fmt.Sprintf("%s/_api/web/sitegroups/GetById(%d)/Owner?$select=Id,PrincipalType", strings.TrimRight(siteURL, "/"), groupID), nil, nil)
+	if err != nil {
+		return types.Int64Null(), err
+	}
+	var owner struct {
+		Id            int64 `json:"Id"`
+		PrincipalType int   `json:"PrincipalType"`
+	}
+	if err := json.Unmarshal(out, &owner); err != nil {
+		return types.Int64Null(), fmt.Errorf("parsing site group owner: %w\nJSON: %s", err, out)
+	}
+	if owner.PrincipalType != principalTypeSharePointGroup {
+		return types.Int64Null(), nil
+	}
+	return types.Int64Value(owner.Id), nil
 }

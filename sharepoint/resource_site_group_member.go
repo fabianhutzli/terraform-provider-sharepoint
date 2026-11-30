@@ -215,7 +215,8 @@ func (r *SiteGroupMemberResource) Delete(ctx context.Context, req resource.Delet
 		args = append(args, "--entraGroupName", state.EntraGroupName.ValueString())
 	}
 
-	if err := r.runner.Exec(ctx, args...); err != nil && !m365.IsNotFound(err) {
+	if err := r.runner.Exec(ctx, args...); err != nil && !alreadyRemoved(ctx, r.runner, err, "spo", "group", "get",
+		"--webUrl", state.SiteURL.ValueString(), "--name", state.GroupName.ValueString()) {
 		resp.Diagnostics.AddError("Failed to remove Entra group from site group", err.Error())
 	}
 }

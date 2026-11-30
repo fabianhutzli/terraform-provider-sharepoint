@@ -3,12 +3,12 @@
 page_title: "sharepoint_permission_level Resource - sharepoint"
 subcategory: ""
 description: |-
-  Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). All attributes force replacement on change.
+  Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). The name, description and permissions are updated in place, so groups and users keep their assignments; changing site_url replaces it.
 ---
 
 # sharepoint_permission_level (Resource)
 
-Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). All attributes force replacement on change.
+Creates a custom permission level (role definition) on a SharePoint Online site using the M365 CLI (m365 spo roledefinition add). The name, description and permissions are updated in place, so groups and users keep their assignments; changing site_url replaces it.
 
 ## Example Usage
 
@@ -37,8 +37,8 @@ resource "sharepoint_permission_level" "contribute_no_delete" {
 
 ### Required
 
-- `base_permissions` (Set of String) Set of SharePoint permission flag names to include. Order is not significant. Changing this replaces the resource. Common values: ViewListItems, AddListItems, EditListItems, DeleteListItems, OpenItems, ViewVersions, DeleteVersions, ManagePersonalViews, ManageLists, ViewFormPages, Open, ViewPages, CreateAlerts, UseClientIntegration, UseRemoteAPIs, BrowseUserInfo, EditMyUserInfo.
-- `name` (String) Display name of the permission level.
+- `base_permissions` (Set of String) Set of SharePoint permission flag names to include. Order is not significant. Changing this updates the permission level in place. Common values: ViewListItems, AddListItems, EditListItems, DeleteListItems, OpenItems, ViewVersions, DeleteVersions, ManagePersonalViews, ManageLists, ViewFormPages, Open, ViewPages, CreateAlerts, UseClientIntegration, UseRemoteAPIs, BrowseUserInfo, EditMyUserInfo.
+- `name` (String) Display name of the permission level. Changing this renames it in place.
 - `site_url` (String) Full URL of the SharePoint site, e.g. https://contoso.sharepoint.com/sites/hub.
 
 ### Optional
@@ -61,8 +61,7 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # Find the ID with `m365 spo roledefinition list --webUrl <site_url>`.
 # Only custom permission levels can be imported, not built-in ones such as Read.
 #
-# Every attribute forces replacement, so before applying, check the plan shows
-# no replacement: name, description and base_permissions must match the real
-# permission level.
+# Name, description and base_permissions are updated in place, so a mismatch
+# only shows as a change, never as a replacement.
 terraform import sharepoint_permission_level.contribute_no_delete "https://contoso.sharepoint.com/sites/hr|1073741835"
 ```

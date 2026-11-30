@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -19,6 +22,7 @@ import (
 )
 
 var _ resource.Resource = &SiteDesignResource{}
+var _ resource.ResourceWithImportState = &SiteDesignResource{}
 
 // SiteDesignResource manages a SharePoint site design (site template) that
 // references one or more sharepoint_site_script resources.
@@ -41,6 +45,7 @@ type SiteDesignModel struct {
 	PreviewImageAltText types.String `tfsdk:"preview_image_alt_text"`
 	ThumbnailURL        types.String `tfsdk:"thumbnail_url"`
 	IsDefault           types.Bool   `tfsdk:"is_default"`
+	Version             types.Int64  `tfsdk:"version"`
 }
 
 // Metadata sets the resource type name.
@@ -91,6 +96,14 @@ func (r *SiteDesignResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:    true,
 				Computed:    true,
 				Description: "URL of a thumbnail image for this design. Defaults to a generic SharePoint image if unset.",
+			},
+			"version": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				Description: "Version number SharePoint stores with the site design. SharePoint never changes it by itself, so it only " +
+					"changes when you set it, for example to tag releases. It is independent of content_hash and of the \"version\" " +
+					"property inside a site script's JSON.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
 			"is_default": schema.BoolAttribute{
 				Optional:    true,
@@ -151,6 +164,21 @@ func (r *SiteDesignResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.AddError("Failed to parse site design response",
 			fmt.Sprintf("%s\nJSON: %s", err.Error(), string(designJSON)))
 		return
+	}
+
+	// sitedesign add has no --version, so a configured version is set afterwards.
+	if knownInt(plan.Version) && plan.Version.ValueInt64() != int64(design.Version) {
+		designJSON, err = r.runner.Run(ctx, "spo", "sitedesign", "set", "--id", m365.NormalizeGUID(design.Id),
+			"--version", strconv.FormatInt(plan.Version.ValueInt64(), 10))
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to set site design version", err.Error())
+			return
+		}
+		if err := json.Unmarshal(designJSON, &design); err != nil {
+			resp.Diagnostics.AddError("Failed to parse site design response",
+				fmt.Sprintf("%s\nJSON: %s", err.Error(), string(designJSON)))
+			return
+		}
 	}
 
 	if diags := applySiteDesignResponse(ctx, &plan, &design); diags.HasError() {
@@ -223,6 +251,9 @@ func (r *SiteDesignResource) Update(ctx context.Context, req resource.UpdateRequ
 		"--siteScripts", strings.Join(scriptIDs, ","),
 	}
 	args = appendSiteDesignOptionalArgs(args, &plan)
+	if knownInt(plan.Version) {
+		args = append(args, "--version", strconv.FormatInt(plan.Version.ValueInt64(), 10))
+	}
 
 	designJSON, err := r.runner.Run(ctx, args...)
 	if err != nil {
@@ -244,6 +275,18 @@ func (r *SiteDesignResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ---- Import ----
+
+// ImportState imports a site design by its ID. Read records every attribute.
+func (r *SiteDesignResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	id := strings.Trim(strings.TrimSpace(req.ID), "{}")
+	if !guidPattern.MatchString(id) {
+		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("expected the site design's ID, a GUID, got %q", req.ID))
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 // ---- Delete ----
@@ -302,6 +345,7 @@ func applySiteDesignResponse(ctx context.Context, model *SiteDesignModel, design
 	model.PreviewImageAltText = types.StringValue(design.PreviewImageAltText)
 	model.ThumbnailURL = types.StringValue(design.ThumbnailUrl)
 	model.IsDefault = types.BoolValue(design.IsDefault)
+	model.Version = types.Int64Value(int64(design.Version))
 
 	scriptsList, listDiags := types.ListValueFrom(ctx, types.StringType, design.SiteScriptIds)
 	diags = append(diags, listDiags...)

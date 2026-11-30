@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
@@ -61,6 +62,9 @@ func waitForSite(ctx context.Context, runner *m365.Runner, url string) ([]byte, 
 	for {
 		siteJSON, err := runner.Run(ctx, "spo", "site", "get", "--url", url)
 		if err == nil {
+			if err := waitForDefaultGroupNames(ctx, runner, url); err != nil {
+				return nil, err
+			}
 			return siteJSON, nil
 		}
 		lastErr = err
@@ -73,4 +77,74 @@ func waitForSite(ctx context.Context, runner *m365.Runner, url string) ([]byte, 
 		case <-time.After(interval):
 		}
 	}
+}
+
+// waitForDefaultGroupNames waits until SharePoint has named a new site's
+// default groups after its title. The groups exist as soon as the site does,
+// but for about half a minute they're named after a placeholder title, such as
+// "Besitzer von Website". Until then, sharepoint_site_associated_groups returns
+// those names, and a resource that refers to a group by its final name fails
+// with "group not found".
+//
+// SharePoint leaves characters out of group names that a title may contain,
+// so for some titles the names never match. The wait then ends after
+// groupNamingTimeout without an error, as it does if the groups can't be read.
+func waitForDefaultGroupNames(ctx context.Context, runner *m365.Runner, siteURL string) error {
+	const (
+		groupNamingTimeout = 2 * time.Minute
+		interval           = 5 * time.Second
+	)
+	deadline := time.Now().Add(groupNamingTimeout)
+	for !defaultGroupsNamed(ctx, runner, siteURL) && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+	return nil
+}
+
+// defaultGroupsNamed reports whether the owners, members and visitors groups
+// of a site all exist and have the site's title in their names.
+func defaultGroupsNamed(ctx context.Context, runner *m365.Runner, siteURL string) bool {
+	out, err := runner.Request(ctx, "get", strings.TrimRight(siteURL, "/")+"/_api/web"+
+		"?$select=Title,AssociatedOwnerGroup/Title,AssociatedMemberGroup/Title,AssociatedVisitorGroup/Title"+
+		"&$expand=AssociatedOwnerGroup,AssociatedMemberGroup,AssociatedVisitorGroup", nil, nil)
+	if err != nil {
+		return false
+	}
+	type group struct {
+		Title string `json:"Title"`
+	}
+	var web struct {
+		Title                  string `json:"Title"`
+		AssociatedOwnerGroup   *group `json:"AssociatedOwnerGroup"`
+		AssociatedMemberGroup  *group `json:"AssociatedMemberGroup"`
+		AssociatedVisitorGroup *group `json:"AssociatedVisitorGroup"`
+	}
+	if err := json.Unmarshal(out, &web); err != nil {
+		return false
+	}
+	var names []string
+	for _, g := range []*group{web.AssociatedOwnerGroup, web.AssociatedMemberGroup, web.AssociatedVisitorGroup} {
+		if g == nil {
+			return false
+		}
+		names = append(names, g.Title)
+	}
+	return groupNamesHaveTitle(web.Title, names)
+}
+
+// groupNamesHaveTitle reports whether every name contains title.
+func groupNamesHaveTitle(title string, names []string) bool {
+	if title == "" {
+		return false
+	}
+	for _, name := range names {
+		if !strings.Contains(name, title) {
+			return false
+		}
+	}
+	return true
 }

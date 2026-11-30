@@ -3,12 +3,12 @@
 page_title: "sharepoint_site_group Resource - sharepoint"
 subcategory: ""
 description: |-
-  Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The description can be updated in-place; all other attributes force replacement.
+  Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The name, description and permission level can be updated in place; changing site_url replaces the group.
 ---
 
 # sharepoint_site_group (Resource)
 
-Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The description can be updated in-place; all other attributes force replacement.
+Creates a SharePoint Online site group and assigns a permission level using the M365 CLI (m365 spo group add). The name, description and permission level can be updated in place; changing site_url replaces the group.
 
 ## Example Usage
 
@@ -26,13 +26,14 @@ resource "sharepoint_site_group" "hr_editors" {
 
 ### Required
 
-- `name` (String) Display name of the SharePoint site group.
+- `name` (String) Display name of the SharePoint site group. Changing this renames the group in place.
 - `site_url` (String) Full URL of the SharePoint site, e.g. https://contoso.sharepoint.com/sites/hub.
 
 ### Optional
 
 - `description` (String) Description of the site group. Can be updated in-place.
-- `permission_level` (String) Name of the permission level (role definition) to assign to this group, e.g. Contribute, Read, or a custom level name. Changing this replaces the resource.
+- `owner_group_id` (Number) Numeric ID of the site group that owns this group and so can manage its members, e.g. the site's Owners group from the sharepoint_site_associated_groups data source. Null when a user owns the group. Unset, the current owner is only recorded.
+- `permission_level` (String) Name of the permission level (role definition) the group holds on the site, e.g. Contribute, Read, or a custom level name. Read from the site on every refresh, so a level changed outside Terraform shows up in the plan. Changing it replaces the group's role assignment on the site in place; the group itself is kept. Leave it unset to not manage the group's permissions.
 
 ### Read-Only
 
@@ -50,8 +51,7 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # Find the ID with `m365 spo group list --webUrl <site_url>`.
 # A group holding more than one permission level can't be imported.
 #
-# Before applying, check the plan shows no replacement: name and
-# permission_level must match the real group, because replacing a group
-# deletes it and its members.
+# Name, description and permission_level are updated in place, so a mismatch
+# only shows as a change, never as a replacement.
 terraform import sharepoint_site_group.hr_editors "https://contoso.sharepoint.com/sites/hr|12"
 ```

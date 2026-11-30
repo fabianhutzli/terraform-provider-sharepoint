@@ -100,6 +100,7 @@ func (p *SharePointProvider) Configure(ctx context.Context, req provider.Configu
 	}
 
 	resp.ResourceData = runner
+	resp.DataSourceData = runner
 }
 
 func (p *SharePointProvider) Resources(_ context.Context) []func() resource.Resource {
@@ -123,11 +124,22 @@ func (p *SharePointProvider) Resources(_ context.Context) []func() resource.Reso
 		sharepoint.NewThemeApplyResource,
 		sharepoint.NewListResource,
 		sharepoint.NewListViewResource,
+		sharepoint.NewSiteAdminResource,
+		sharepoint.NewSiteGroupEntraMembersResource,
+		sharepoint.NewListRoleInheritanceResource,
+		sharepoint.NewListRoleAssignmentResource,
+		sharepoint.NewSiteRegionalSettingsResource,
+		sharepoint.NewSiteMultilingualResource,
+		sharepoint.NewSiteScriptSafeDomainResource,
 	}
 }
 
 func (p *SharePointProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{}
+	return []func() datasource.DataSource{
+		sharepoint.NewHubSiteDataSource,
+		sharepoint.NewRoleDefinitionDataSource,
+		sharepoint.NewSiteAssociatedGroupsDataSource,
+	}
 }
 
 func resolveEnv(val types.String, envKey string) string {

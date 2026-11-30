@@ -412,7 +412,7 @@ func (r *SpfxSolutionInstallResource) Delete(ctx context.Context, req resource.D
 		"--appCatalogScope", scope,
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err, siteGetArgs(state.SiteURL.ValueString())...) {
 		resp.Diagnostics.AddError("Failed to uninstall SPFx solution", err.Error())
 	}
 }

@@ -3,12 +3,12 @@
 page_title: "sharepoint_hub_site Resource - sharepoint"
 subcategory: ""
 description: |-
-  Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register).
+  Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register). Deleting it deletes the site permanently, without the recycle bin, and changing url or lcid replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 ---
 
 # sharepoint_hub_site (Resource)
 
-Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register).
+Creates a SharePoint Online Communication Site and registers it as a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite register). Deleting it deletes the site permanently, without the recycle bin, and changing url or lcid replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.
 
 ## Example Usage
 
@@ -36,10 +36,11 @@ resource "sharepoint_hub_site" "corporate" {
 ### Optional
 
 - `hub_logo_url` (String) Absolute URL of the logo image shown in the hub navigation bar.
-- `lcid` (Number) Locale ID for the default site language (1033=en-US, 1031=de-DE, 1036=fr-FR, 1040=it-IT).
-- `requires_join_approval` (Boolean) When true, sites must be approved before they can join this hub.
+- `lcid` (Number) Locale ID for the default site language (1033=en-US, 1031=de-DE, 1036=fr-FR, 1040=it-IT). SharePoint can't change a site's language, so changing this replaces the site.
+- `requires_join_approval` (Boolean) When true, sites must be approved before they can join this hub. Unset, the hub's current setting is only recorded.
 - `site_design` (String) Communication site design template: Blank, Showcase, or Topic. Only used when the site is created; changing it later has no effect.
-- `time_zone_id` (Number) SharePoint time zone ID.
+- `site_design_id` (String) ID of a site design (sharepoint_site_design) that SharePoint applies to every site joining the hub. An empty string clears it. Unset, the hub's current design is only recorded. Note that it runs the design on each joining site, so don't also apply it with sharepoint_site_design_apply.
+- `time_zone_id` (Number) SharePoint time zone ID. Only used when the site is created; changing it later has no effect.
 
 ### Read-Only
 

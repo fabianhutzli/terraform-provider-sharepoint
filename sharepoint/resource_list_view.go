@@ -364,7 +364,10 @@ func (r *ListViewResource) Delete(ctx context.Context, req resource.DeleteReques
 	args = append(args, listIdentifierArgs(state.ListTitle, state.ListID, state.ListURL)...)
 	args = append(args, "--id", state.ID.ValueString(), "--force")
 
-	if err := r.runner.Exec(ctx, args...); err != nil && !m365.IsNotFound(err) {
+	getArgs := []string{"spo", "list", "view", "get", "--webUrl", state.WebURL.ValueString()}
+	getArgs = append(getArgs, listIdentifierArgs(state.ListTitle, state.ListID, state.ListURL)...)
+	getArgs = append(getArgs, "--id", state.ID.ValueString())
+	if err := r.runner.Exec(ctx, args...); err != nil && !alreadyRemoved(ctx, r.runner, err, getArgs...) {
 		resp.Diagnostics.AddError("Failed to remove list view", err.Error())
 	}
 }

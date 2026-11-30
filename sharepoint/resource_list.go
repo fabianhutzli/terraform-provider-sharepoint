@@ -441,7 +441,9 @@ func (r *ListResource) Update(ctx context.Context, req resource.UpdateRequest, r
 
 // ---- Delete ----
 
-// Delete runs "m365 spo list remove" to remove the list.
+// Delete runs "m365 spo list remove" to remove the list. Since CLI v12 the
+// command recycles by default; --permanent keeps the earlier behavior of
+// deleting the list outright.
 func (r *ListResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state ListModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -452,9 +454,11 @@ func (r *ListResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	err := r.runner.Exec(ctx, "spo", "list", "remove",
 		"--webUrl", state.WebURL.ValueString(),
 		"--id", state.ID.ValueString(),
+		"--permanent",
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err,
+		"spo", "list", "get", "--webUrl", state.WebURL.ValueString(), "--id", state.ID.ValueString()) {
 		resp.Diagnostics.AddError("Failed to remove list", err.Error())
 	}
 }

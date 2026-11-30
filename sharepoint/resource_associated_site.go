@@ -9,6 +9,7 @@ import (
 
 	"github.com/fabianhutzli/terraform-provider-sharepoint/internal/m365"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
@@ -22,6 +23,7 @@ import (
 
 var _ resource.Resource = &AssociatedSiteResource{}
 var _ resource.ResourceWithImportState = &AssociatedSiteResource{}
+var _ resource.ResourceWithModifyPlan = &AssociatedSiteResource{}
 
 // AssociatedSiteResource manages a SharePoint Online site (Communication or
 // Team) associated with a Hub Site.
@@ -55,7 +57,7 @@ func (r *AssociatedSiteResource) Metadata(_ context.Context, req resource.Metada
 // Schema defines the resource's Terraform schema.
 func (r *AssociatedSiteResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect).",
+		Description: "Creates a SharePoint Online site (Communication or Team) and associates it with a Hub Site using the M365 CLI (m365 spo site add + m365 spo hubsite connect). Deleting it deletes the site permanently, without the recycle bin, and changing url, lcid or site_type replaces it the same way. Protect sites that hold content with lifecycle { prevent_destroy = true }.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -77,7 +79,7 @@ func (r *AssociatedSiteResource) Schema(_ context.Context, _ resource.SchemaRequ
 			},
 			"hub_site_url": schema.StringAttribute{
 				Required:    true,
-				Description: "Full URL of the hub site to associate with. Changing this moves the site to a different hub.",
+				Description: "Full URL of the hub site to associate with. Changing this moves the site to a different hub. A site moved to another hub or disconnected outside Terraform is moved back on the next apply.",
 			},
 			"site_type": schema.StringAttribute{
 				Optional:      true,
@@ -127,6 +129,23 @@ func (r *AssociatedSiteResource) Configure(_ context.Context, req resource.Confi
 		return
 	}
 	r.runner = runner
+}
+
+// ModifyPlan marks hub_site_id unknown when the site moves to another hub,
+// since UseStateForUnknown would otherwise promise the old hub's ID.
+func (r *AssociatedSiteResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state AssociatedSiteModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !plan.HubSiteURL.Equal(state.HubSiteURL) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("hub_site_id"), types.StringUnknown())...)
+	}
 }
 
 // ---- Create ----
@@ -190,13 +209,13 @@ func (r *AssociatedSiteResource) Create(ctx context.Context, req resource.Create
 	siteID := m365.NormalizeGUID(site.Id)
 	hubSiteID := m365.NormalizeGUID(site.HubSiteId)
 
-	// Associate with hub if not already pointing to the right hub.
-	if !strings.EqualFold(site.HubSiteUrl, plan.HubSiteURL.ValueString()) {
-		hubGUID, err := resolveHubSiteGUID(ctx, r.runner, plan.HubSiteURL.ValueString())
-		if err != nil {
-			resp.Diagnostics.AddError("Failed to resolve hub site GUID", err.Error())
-			return
-		}
+	// Associate with the hub unless the site already belongs to it.
+	hubGUID, err := resolveHubSiteGUID(ctx, r.runner, plan.HubSiteURL.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to resolve hub site GUID", err.Error())
+		return
+	}
+	if !strings.EqualFold(hubSiteID, m365.NormalizeGUID(hubGUID)) {
 		err = retryTransientProvisioning(ctx, 2*time.Minute, func() error {
 			return r.runner.Exec(ctx, "spo", "site", "hubsite", "connect",
 				"--siteUrl", siteURL,
@@ -207,18 +226,11 @@ func (r *AssociatedSiteResource) Create(ctx context.Context, req resource.Create
 			resp.Diagnostics.AddError("Hub site association failed", err.Error())
 			return
 		}
-		// Re-read to get the updated HubSiteId.
-		siteJSON, err = r.runner.Run(ctx, "spo", "site", "get", "--url", siteURL)
+		hubSiteID, err = r.currentHubSiteID(ctx, siteURL)
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to read site after hub association", err.Error())
 			return
 		}
-		if err := json.Unmarshal(siteJSON, &site); err != nil {
-			resp.Diagnostics.AddError("Failed to parse site response after hub association",
-				fmt.Sprintf("%s\nJSON: %s", err.Error(), string(siteJSON)))
-			return
-		}
-		hubSiteID = m365.NormalizeGUID(site.HubSiteId)
 	}
 
 	plan.SiteID = types.StringValue(siteID)
@@ -261,14 +273,57 @@ func (r *AssociatedSiteResource) Read(ctx context.Context, req resource.ReadRequ
 	}
 
 	state.SiteID = types.StringValue(m365.NormalizeGUID(site.Id))
-	state.HubSiteID = types.StringValue(m365.NormalizeGUID(site.HubSiteId))
 	state.ID = types.StringValue(m365.NormalizeGUID(site.Id))
 	// spo site get calls /_api/site which has no Title; fetch it from /_api/web.
 	if webTitle, err := fetchWebTitle(ctx, r.runner, state.URL.ValueString()); err == nil && webTitle != "" {
 		state.Title = types.StringValue(webTitle)
 	}
 
+	// Refresh which hub the site belongs to, so a site moved to another hub
+	// or disconnected outside Terraform shows up as a change of hub_site_url.
+	hubURL, err := r.hubSiteURL(ctx, m365.NormalizeGUID(site.HubSiteId), state)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to read the site's hub", err.Error())
+		return
+	}
+	state.HubSiteID = types.StringValue(m365.NormalizeGUID(site.HubSiteId))
+	state.HubSiteURL = types.StringValue(hubURL)
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// hubSiteURL returns the URL of the hub with the given ID, or "" if the site
+// belongs to no hub. While the site stays with the hub recorded in state, the
+// state's URL is kept as configured, which also saves a lookup on every
+// refresh.
+func (r *AssociatedSiteResource) hubSiteURL(ctx context.Context, hubSiteID string, state AssociatedSiteModel) (string, error) {
+	if hubSiteID == "" || hubSiteID == emptyGUID {
+		return "", nil
+	}
+	if strings.EqualFold(hubSiteID, state.HubSiteID.ValueString()) && state.HubSiteURL.ValueString() != "" {
+		return state.HubSiteURL.ValueString(), nil
+	}
+	hub, err := fetchHubSite(ctx, r.runner, hubSiteID)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(strings.TrimRight(hub.SiteUrl, "/"), strings.TrimRight(state.HubSiteURL.ValueString(), "/")) {
+		return state.HubSiteURL.ValueString(), nil
+	}
+	return hub.SiteUrl, nil
+}
+
+// currentHubSiteID returns the ID of the hub the site belongs to.
+func (r *AssociatedSiteResource) currentHubSiteID(ctx context.Context, siteURL string) (string, error) {
+	siteJSON, err := r.runner.Run(ctx, "spo", "site", "get", "--url", siteURL)
+	if err != nil {
+		return "", err
+	}
+	var site assocSiteGetResponse
+	if err := json.Unmarshal(siteJSON, &site); err != nil {
+		return "", fmt.Errorf("parsing site response: %w\nJSON: %s", err, string(siteJSON))
+	}
+	return m365.NormalizeGUID(site.HubSiteId), nil
 }
 
 // ---- Update ----
@@ -283,11 +338,15 @@ func (r *AssociatedSiteResource) Update(ctx context.Context, req resource.Update
 		return
 	}
 
+	hubSiteID := state.HubSiteID
 	if !plan.HubSiteURL.Equal(state.HubSiteURL) {
-		if err := r.runner.Exec(ctx, "spo", "site", "hubsite", "disconnect",
-			"--siteUrl", state.URL.ValueString(), "--force"); err != nil {
-			resp.Diagnostics.AddError("Failed to disconnect from hub site", err.Error())
-			return
+		// A site that was disconnected outside Terraform has no hub to leave.
+		if id := state.HubSiteID.ValueString(); id != "" && id != emptyGUID {
+			if err := r.runner.Exec(ctx, "spo", "site", "hubsite", "disconnect",
+				"--siteUrl", state.URL.ValueString(), "--force"); err != nil {
+				resp.Diagnostics.AddError("Failed to disconnect from hub site", err.Error())
+				return
+			}
 		}
 		hubGUID, err := resolveHubSiteGUID(ctx, r.runner, plan.HubSiteURL.ValueString())
 		if err != nil {
@@ -301,6 +360,12 @@ func (r *AssociatedSiteResource) Update(ctx context.Context, req resource.Update
 			resp.Diagnostics.AddError("Failed to connect to new hub site", err.Error())
 			return
 		}
+		newID, err := r.currentHubSiteID(ctx, state.URL.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to read site after hub association", err.Error())
+			return
+		}
+		hubSiteID = types.StringValue(newID)
 	}
 
 	if !plan.Title.Equal(state.Title) {
@@ -315,7 +380,7 @@ func (r *AssociatedSiteResource) Update(ctx context.Context, req resource.Update
 
 	plan.ID = state.ID
 	plan.SiteID = state.SiteID
-	plan.HubSiteID = state.HubSiteID
+	plan.HubSiteID = hubSiteID
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -330,14 +395,16 @@ func (r *AssociatedSiteResource) Delete(ctx context.Context, req resource.Delete
 		return
 	}
 
-	if err := r.runner.Exec(ctx, "spo", "site", "hubsite", "disconnect",
-		"--siteUrl", state.URL.ValueString(), "--force"); err != nil && !m365.IsNotFound(err) {
-		resp.Diagnostics.AddError("Failed to disconnect from hub site", err.Error())
-		return
+	if id := state.HubSiteID.ValueString(); id != "" && id != emptyGUID {
+		if err := r.runner.Exec(ctx, "spo", "site", "hubsite", "disconnect",
+			"--siteUrl", state.URL.ValueString(), "--force"); err != nil && !m365.IsNotFound(err) {
+			resp.Diagnostics.AddError("Failed to disconnect from hub site", err.Error())
+			return
+		}
 	}
 
 	if err := r.runner.Exec(ctx, "spo", "site", "remove",
-		"--url", state.URL.ValueString(), "--skipRecycleBin", "--force",
+		"--url", state.URL.ValueString(), "--permanent", "--force",
 	); err != nil && !m365.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to remove site", err.Error())
 	}
@@ -395,10 +462,9 @@ func aliasFromURL(u string) string {
 
 // assocSiteGetResponse matches the JSON returned by `m365 spo site get`.
 type assocSiteGetResponse struct {
-	Id         string `json:"Id"`
-	Url        string `json:"Url"`
-	Title      string `json:"Title"`
-	HubSiteId  string `json:"HubSiteId"`
-	HubSiteUrl string `json:"HubSiteUrl"`
-	IsHubSite  bool   `json:"IsHubSite"`
+	Id        string `json:"Id"`
+	Url       string `json:"Url"`
+	Title     string `json:"Title"`
+	HubSiteId string `json:"HubSiteId"`
+	IsHubSite bool   `json:"IsHubSite"`
 }

@@ -37,7 +37,20 @@ resource "sharepoint_site_design" "department" {
 - `preview_image_alt_text` (String) Alt text for the preview image, for accessibility.
 - `preview_image_url` (String) URL of a preview image shown when choosing this design. Defaults to a generic SharePoint image if unset.
 - `thumbnail_url` (String) URL of a thumbnail image for this design. Defaults to a generic SharePoint image if unset.
+- `version` (Number) Version number SharePoint stores with the site design. SharePoint never changes it by itself, so it only changes when you set it, for example to tag releases. It is independent of content_hash and of the "version" property inside a site script's JSON.
 
 ### Read-Only
 
 - `id` (String) GUID assigned to the site design by SharePoint.
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# Import ID format: <site_design_id>
+# Find the ID with `m365 spo sitedesign list`.
+terraform import sharepoint_site_design.department "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+```

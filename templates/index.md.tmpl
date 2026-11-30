@@ -13,8 +13,10 @@ The SharePoint provider manages Microsoft SharePoint Online: sites and hub sites
 The provider does not call the SharePoint or Graph REST APIs itself. It runs the [CLI for Microsoft 365](https://pnp.github.io/cli-microsoft365/) (`m365`) for every operation, so the `m365` CLI must be installed and on `PATH` on the machine running Terraform:
 
 ```sh
-npm install -g @pnp/cli-microsoft365
+npm install -g @pnp/cli-microsoft365@12
 ```
+
+The provider needs version 12 or later of the CLI and stops with an error naming the installed version if it's older. Version 12 keeps its sign-in tokens in the operating system's credential store (the Keychain on macOS, libsecret on Linux). On a Linux runner without libsecret it falls back to `~/.cli-m365-msal-cache.json`.
 
 ## Authentication
 
@@ -61,9 +63,24 @@ terraform plan
 
 The generated configuration holds the real values, so the first plan should show only imports and no changes. Check that before applying. Anything it can't import is listed in a comment at the top of the file, such as individual users in site groups, calendar views, and the system lists SharePoint provisions itself (Site Pages, Style Library, Form Templates). The site, its lists and its fields get `lifecycle { prevent_destroy = true }`; pass `-prevent-destroy=false` to leave it out.
 
-Navigation nodes are recorded with `open_in_new_window = false`, because SharePoint doesn't report it. Set it to `true` on any node that opens in a new window, or the first update to that node resets it.
-
 Run `importgen` once per site, then maintain the configuration it wrote. Running it again over a workspace that has already imported can produce different resource names: site, list and view names come from their URLs and survive a rename, but site group and navigation node names come from their titles. Terraform plans a renamed resource as a destroy of the old name plus an import of the new one, and `prevent_destroy` can't stop that, because it was in the removed block. If you do regenerate, read the plan, and map old names to new ones with [`moved` blocks](https://developer.hashicorp.com/terraform/language/moved) or `terraform state mv` before applying.
+
+## Protecting sites
+
+Deleting a `sharepoint_site`, `sharepoint_associated_site` or `sharepoint_hub_site` deletes the site permanently. It doesn't go to the recycle bin, so it can't be restored. Changing `url`, `lcid` or `site_type` replaces the site, which deletes it the same way, because SharePoint can't change them on an existing site.
+
+Protect sites that hold content:
+
+- Add `lifecycle { prevent_destroy = true }` to each site. `importgen` does this for you.
+- `prevent_destroy` only guards resources that are still in the configuration. Removing a site's block, or renaming it without a `moved` block, plans a delete that it can't stop. In CI, save the plan and fail the pipeline if it deletes or replaces a site:
+
+```sh
+terraform plan -out=tfplan
+terraform show -json tfplan | jq -e '
+  [.resource_changes[]
+   | select(.type | test("^sharepoint_(site|associated_site|hub_site)$"))
+   | select(.change.actions | index("delete"))] | length == 0'
+```
 
 ## Example Usage
 
