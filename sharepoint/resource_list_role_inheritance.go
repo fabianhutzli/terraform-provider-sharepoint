@@ -163,7 +163,8 @@ func (r *ListRoleInheritanceResource) Delete(ctx context.Context, req resource.D
 	}
 	if err := r.runner.Exec(ctx, "spo", "list", "roleinheritance", "reset",
 		"--webUrl", state.WebURL.ValueString(), "--listId", state.ListID.ValueString(), "--force",
-	); err != nil && !m365.IsNotFound(err) {
+	); err != nil && !alreadyRemoved(ctx, r.runner, err,
+		"spo", "list", "get", "--webUrl", state.WebURL.ValueString(), "--id", state.ListID.ValueString()) {
 		resp.Diagnostics.AddError("Failed to reset permission inheritance", err.Error())
 	}
 }

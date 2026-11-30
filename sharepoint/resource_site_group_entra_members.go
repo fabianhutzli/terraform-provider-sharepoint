@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -155,7 +156,7 @@ func (r *SiteGroupEntraMembersResource) Delete(ctx context.Context, req resource
 		return
 	}
 	for _, id := range ids {
-		if err := r.removeMember(ctx, &state, id); err != nil && !m365.IsNotFound(err) {
+		if err := r.removeMember(ctx, &state, id); err != nil && !r.memberGone(ctx, &state, id, err) {
 			resp.Diagnostics.AddError("Failed to remove Entra group from site group", err.Error())
 			return
 		}
@@ -216,6 +217,23 @@ func (r *SiteGroupEntraMembersResource) removeMember(ctx context.Context, m *Sit
 		"--entraGroupId", strings.ToLower(entraGroupID),
 		"--force",
 	)
+}
+
+// memberGone reports whether a failed removeMember can be ignored because the
+// Entra group is no longer in the site group, or the site group or its site
+// is gone. The CLI reports all of these as "[object Object]".
+func (r *SiteGroupEntraMembersResource) memberGone(ctx context.Context, m *SiteGroupEntraMembersModel, entraGroupID string, removeErr error) bool {
+	if m365.IsNotFound(removeErr) {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	current, err := r.currentEntraGroups(ctx, m.SiteURL.ValueString(), m.GroupID.ValueInt64())
+	if err != nil {
+		return m365.IsNotFound(err)
+	}
+	return !slices.Contains(current, strings.ToLower(entraGroupID))
 }
 
 // currentEntraGroups returns the IDs of the Entra groups in a site group, in

@@ -215,7 +215,8 @@ func (r *ListRoleAssignmentResource) Delete(ctx context.Context, req resource.De
 	url := fmt.Sprintf("%s/_api/web/lists(guid'%s')/roleassignments/removeroleassignment(principalid=%d,roledefid=%d)",
 		strings.TrimRight(state.WebURL.ValueString(), "/"), state.ListID.ValueString(),
 		state.PrincipalID.ValueInt64(), state.RoleDefinitionID.ValueInt64())
-	if _, err := r.runner.Request(ctx, "post", url, nil, nil); err != nil && !m365.IsNotFound(err) {
+	if _, err := r.runner.Request(ctx, "post", url, nil, nil); err != nil && !alreadyRemoved(ctx, r.runner, err,
+		"spo", "list", "get", "--webUrl", state.WebURL.ValueString(), "--id", state.ListID.ValueString()) {
 		resp.Diagnostics.AddError("Failed to remove list role assignment", err.Error())
 	}
 }

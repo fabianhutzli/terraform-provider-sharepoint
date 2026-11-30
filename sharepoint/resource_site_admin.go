@@ -180,7 +180,7 @@ func (r *SiteAdminResource) Delete(ctx context.Context, req resource.DeleteReque
 	}
 	args := append([]string{"spo", "site", "admin", "remove", "--siteUrl", state.SiteURL.ValueString()}, state.principalArgs()...)
 	args = append(args, "--force")
-	if err := r.runner.Exec(ctx, args...); err != nil && !m365.IsNotFound(err) {
+	if err := r.runner.Exec(ctx, args...); err != nil && !alreadyRemoved(ctx, r.runner, err, siteGetArgs(state.SiteURL.ValueString())...) {
 		resp.Diagnostics.AddError("Failed to remove site administrator", err.Error())
 	}
 }

@@ -269,7 +269,8 @@ func (r *PermissionLevelResource) Delete(ctx context.Context, req resource.Delet
 		"--id", fmt.Sprintf("%d", state.RoleDefinitionID.ValueInt64()),
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err, "spo", "roledefinition", "get",
+		"--webUrl", state.SiteURL.ValueString(), "--id", fmt.Sprintf("%d", state.RoleDefinitionID.ValueInt64())) {
 		resp.Diagnostics.AddError("Failed to remove permission level", err.Error())
 	}
 }

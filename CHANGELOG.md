@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `sharepoint_site_script`: a description left unset in configuration no longer shows as changing whenever another attribute does.
 - `sharepoint_navigation_node`: `open_in_new_window` is now read from SharePoint, so a change made outside Terraform shows up in the plan, and an imported node keeps its setting. `importgen` writes it for nodes that open in a new window.
 - `sharepoint_navigation_node`: a URL that SharePoint returns with a trailing slash, such as a link to a list, no longer shows as a change.
+- Destroying a site together with its lists, views, fields, groups, group members, permissions or other settings no longer fails with errors such as "List does not exist." or "[object Object]" when the site or list is deleted first. That happened when the resources don't reference each other, as in configurations written by `importgen`, so Terraform deletes them all at once. A remove that fails now checks whether the object is still there, and only reports the error if it is.
 - `sharepoint_site`, `sharepoint_associated_site`, `sharepoint_hub_site` and `sharepoint_list` still delete permanently, as before. Version 12 of the CLI would otherwise move a deleted list to the recycle bin, and it no longer accepts the option the provider used to delete a site permanently.
 
 ## [0.2.0] - 2026-11-16

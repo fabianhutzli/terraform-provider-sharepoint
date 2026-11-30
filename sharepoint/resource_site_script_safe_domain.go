@@ -133,7 +133,7 @@ func (r *SiteScriptSafeDomainResource) Delete(ctx context.Context, req resource.
 	}
 	url := fmt.Sprintf("%s/_api/site/CustomScriptSafeDomains/GetByDomainName('%s')/DeleteObject",
 		strings.TrimRight(state.SiteURL.ValueString(), "/"), strings.ReplaceAll(state.Domain.ValueString(), "'", "''"))
-	if _, err := r.runner.Request(ctx, "post", url, nil, nil); err != nil && !m365.IsNotFound(err) {
+	if _, err := r.runner.Request(ctx, "post", url, nil, nil); err != nil && !alreadyRemoved(ctx, r.runner, err, siteGetArgs(state.SiteURL.ValueString())...) {
 		resp.Diagnostics.AddError("Failed to remove safe domain", err.Error())
 	}
 }

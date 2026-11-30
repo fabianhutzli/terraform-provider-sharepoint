@@ -292,7 +292,7 @@ func (r *NavigationNodeResource) Delete(ctx context.Context, req resource.Delete
 		"--id", state.ID.ValueString(),
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err, siteGetArgs(state.WebURL.ValueString())...) {
 		resp.Diagnostics.AddError("Failed to remove navigation node", err.Error())
 	}
 }

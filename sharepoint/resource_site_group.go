@@ -338,7 +338,8 @@ func (r *SiteGroupResource) Delete(ctx context.Context, req resource.DeleteReque
 		"--id", fmt.Sprintf("%d", state.GroupID.ValueInt64()),
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err, "spo", "group", "get",
+		"--webUrl", state.SiteURL.ValueString(), "--id", fmt.Sprintf("%d", state.GroupID.ValueInt64())) {
 		resp.Diagnostics.AddError("Failed to remove site group", err.Error())
 	}
 }

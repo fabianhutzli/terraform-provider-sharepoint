@@ -457,7 +457,8 @@ func (r *ListResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		"--permanent",
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) {
+	if err != nil && !alreadyRemoved(ctx, r.runner, err,
+		"spo", "list", "get", "--webUrl", state.WebURL.ValueString(), "--id", state.ID.ValueString()) {
 		resp.Diagnostics.AddError("Failed to remove list", err.Error())
 	}
 }

@@ -253,7 +253,7 @@ func (r *ApplicationCustomizerResource) Delete(ctx context.Context, req resource
 		"--scope", state.Scope.ValueString(),
 		"--force",
 	)
-	if err != nil && !m365.IsNotFound(err) && !isApplicationCustomizerNotFound(err) {
+	if err != nil && !isApplicationCustomizerNotFound(err) && !alreadyRemoved(ctx, r.runner, err, siteGetArgs(state.SiteURL.ValueString())...) {
 		resp.Diagnostics.AddError("Failed to remove application customizer", err.Error())
 	}
 }
